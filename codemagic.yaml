@@ -11,7 +11,7 @@ workflows:
       xcode: latest
       vars:
         UPSTREAM_REF: 98a21ab9288b5f5bec28f3d5be730fecdfe8bb3a
-        PATCH_SHA256: 1dfacfb42d8f9bb58951a838c9da9868c738e3c17d2ebab94a034cd36488675b
+        PATCH_SHA256: a576b37a3cee6482972e84cb615289ef306b8bb9867b357ee6dee32abb837c10
         # MFi 身份资源从上游公开未签名包中提取（源码仓库不含这些授权文件）
         MFI_SOURCE_IPA: https://github.com/xmz28/CarWithin/releases/download/v1.0.10/CarWithin-1.0.10-unsigned.ipa
 

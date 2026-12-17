@@ -1,0 +1,991 @@
+diff --git a/App/CfmotoOutput.swift b/App/CfmotoOutput.swift
+index 34e33b1..fb8501a 100644
+--- a/App/CfmotoOutput.swift
++++ b/App/CfmotoOutput.swift
+@@ -1,3 +1,4 @@
++import Accelerate
+ import CoreImage
+ import Foundation
+ import VideoToolbox
+@@ -120,8 +121,8 @@ final class CfmotoOutput {
+         private var connection: PxcConnection?
+         private var decoder: TailingH264Decoder?
+         private var encoder: H264Encoder?
+-        private var scaledBuffer: CVPixelBuffer?
+-        private var scaledBufferSize = (0, 0)
++        private var fittedPool: CVPixelBufferPool?
++        private var fittedDimensions: (width: Int, height: Int)?
+         private let testPattern: Bool
+         private var testPatternBuffer: CVPixelBuffer?
+         private var parameters = VideoParameterSets(codec: .h264)
+@@ -728,22 +729,87 @@ final class CfmotoOutput {
+             return true
+         }
+ 
++        /// 把 CarPlay 解码帧缩放成仪表协商的编码尺寸。
++        ///
++        /// 正常路径（如 1600×704 超采样 → 800×352）宽高比一致，直接用 Accelerate
++        /// vImage 做半分辨率缩放，目标 buffer 从 CVPixelBufferPool 复用。
++        /// 旧实现每帧走 `useSoftwareRenderer` 的 CIContext（两次 transform + 黑底合成），
++        /// 30 FPS 下会占满 CPU 造成掉帧，因此对齐 EylinkOutput 改为 vImage + 池化。
+         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
+             let width = encodeWidth, height = encodeHeight
+-            if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
+-            let buffer: CVPixelBuffer
+-            if let existing = scaledBuffer, scaledBufferSize == (width, height) {
+-                buffer = existing
+-            } else {
+-                var created: CVPixelBuffer?
+-                let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+-                                                 [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &created)
+-                guard status == kCVReturnSuccess, let created else {
+-                    throw ConfigurationError("无法分配\(profile.label)缩放画面（\(status)）")
+-                }
+-                scaledBuffer = created
+-                scaledBufferSize = (width, height)
+-                buffer = created
++            let sourceWidth = CVPixelBufferGetWidth(image)
++            let sourceHeight = CVPixelBufferGetHeight(image)
++            if sourceWidth == width, sourceHeight == height { return image }
++            let sourceAspect = Double(sourceWidth) / Double(max(1, sourceHeight))
++            let targetAspect = Double(width) / Double(max(1, height))
++            if abs(sourceAspect - targetAspect) / targetAspect > 0.01 {
++                // 宽高比不一致（例如 CarPlay 拒绝画布后回落到其他尺寸）：
++                // 仍用 CoreImage 做等比缩放 + 黑边兜底，保证画面不变形。
++                return try fittedImageCompat(image, width: width, height: height)
++            }
++            let pool = try fittedBufferPool(width: width, height: height)
++            var destination: CVPixelBuffer?
++            let poolStatus = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &destination)
++            guard poolStatus == kCVReturnSuccess, let destination else {
++                throw ConfigurationError("无法分配\(profile.label)缩放画面（\(poolStatus)）")
++            }
++            guard CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else {
++                throw ConfigurationError("无法锁定\(profile.label)源画面")
++            }
++            defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
++            guard CVPixelBufferLockBaseAddress(destination, []) == kCVReturnSuccess else {
++                throw ConfigurationError("无法锁定\(profile.label)缩放画面")
++            }
++            defer { CVPixelBufferUnlockBaseAddress(destination, []) }
++            guard let sourceBase = CVPixelBufferGetBaseAddress(image),
++                  let destinationBase = CVPixelBufferGetBaseAddress(destination) else {
++                throw ConfigurationError("无法访问\(profile.label)缩放画面")
++            }
++            var sourceBuffer = vImage_Buffer(data: sourceBase,
++                                             height: vImagePixelCount(sourceHeight),
++                                             width: vImagePixelCount(sourceWidth),
++                                             rowBytes: CVPixelBufferGetBytesPerRow(image))
++            var destinationBuffer = vImage_Buffer(data: destinationBase,
++                                                  height: vImagePixelCount(height),
++                                                  width: vImagePixelCount(width),
++                                                  rowBytes: CVPixelBufferGetBytesPerRow(destination))
++            let scaleStatus = vImageScale_ARGB8888(&sourceBuffer, &destinationBuffer, nil,
++                                                    vImage_Flags(kvImageHighQualityResampling))
++            guard scaleStatus == kvImageNoError else {
++                throw ConfigurationError("\(profile.label)缩放失败（\(scaleStatus)）")
++            }
++            return destination
++        }
++
++        private func fittedBufferPool(width: Int, height: Int) throws -> CVPixelBufferPool {
++            if let pool = fittedPool, let dimensions = fittedDimensions,
++               dimensions.width == width, dimensions.height == height {
++                return pool
++            }
++            let attributes: [CFString: Any] = [
++                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
++                kCVPixelBufferWidthKey: width,
++                kCVPixelBufferHeightKey: height,
++                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
++                kCVPixelBufferPoolMinimumBufferCountKey: 3,
++            ]
++            var pool: CVPixelBufferPool?
++            let status = CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &pool)
++            guard status == kCVReturnSuccess, let pool else {
++                throw ConfigurationError("无法创建\(profile.label)缩放缓冲池（\(status)）")
++            }
++            fittedPool = pool
++            fittedDimensions = (width: width, height: height)
++            return pool
++        }
++
++        /// 仅当 CarPlay 画布与仪表协商尺寸宽高比不一致时使用的兜底路径。
++        private func fittedImageCompat(_ image: CVPixelBuffer, width: Int, height: Int) throws -> CVPixelBuffer {
++            var buffer: CVPixelBuffer?
++            let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
++                                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
++            guard status == kCVReturnSuccess, let buffer else {
++                throw ConfigurationError("无法分配\(profile.label)缩放画面（\(status)）")
+             }
+             let source = CIImage(cvPixelBuffer: image)
+             let fit = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
+@@ -789,8 +855,8 @@ final class CfmotoOutput {
+             decoder = nil
+             encoder?.invalidate()
+             encoder = nil
+-            scaledBuffer = nil
+-            scaledBufferSize = (0, 0)
++            fittedPool = nil
++            fittedDimensions = nil
+             latest = nil
+         }
+     }
+diff --git a/App/MotorcycleProfile.swift b/App/MotorcycleProfile.swift
+index 5b90d64..a771d36 100644
+--- a/App/MotorcycleProfile.swift
++++ b/App/MotorcycleProfile.swift
+@@ -14,6 +14,7 @@ enum MotorcycleProfile: String, CaseIterable {
+     case cfmoto450MT, cfmoto450NK, cfmoto675NK, cfmoto800NKAdvanced
+ 
+     case wuyangNWF150, storr500, vogeDS625X
++    case symHusky150, symHusky300
+ 
+     enum Transport { case easyConn, yunmo, thinkerRide, shouqu, erya, kove24, kove450RRH264, kove800XEY }
+     var transport: Transport {
+@@ -51,7 +52,8 @@ enum MotorcycleProfile: String, CaseIterable {
+             .cfmoto500SR: "春风 500SR", .vogeSR150C: "无极 SR150C",
+             .kove800XHard: "凯越 800X 硬汉", .kove800XEasyConn: "凯越 800X（23 款旅行版）", .kove800XTravel24: "凯越 800X（24 款旅行版）",
+             .kove450R: "凯越 450R（曼岛一代）", .kove450RR: "凯越 450RR（曼岛二代）",
+-            .kove450RRHighPerf: "凯越 450RR 高性能版", .kove450RRManIsland2: "凯越 450RR 曼岛Ⅱ", .ufr150vvl: "豪爵 UFR150 VVL"]
++            .kove450RRHighPerf: "凯越 450RR 高性能版", .kove450RRManIsland2: "凯越 450RR 曼岛Ⅱ", .ufr150vvl: "豪爵 UFR150 VVL",
++            .symHusky150: "Husky 150", .symHusky300: "Husky ADV 300"]
+         return CWL(names[self]!)
+     }
+     var isExperimental: Bool {
+@@ -112,6 +114,8 @@ enum MotorcycleProfile: String, CaseIterable {
+         if self == .cfmoto800MTX { return 672 }
+         if self == .wuyangNWG150 || self == .nwt150Pro2025 { return 1024 }
+         if self == .ufr150vvl { return 800 }
++        if self == .symHusky150 { return 800 }
++        if self == .symHusky300 { return 1600 }
+         if self == .kove800XHard { return 592 }
+         if self == .shouqu5JPEG { return 800 }
+         if let shouquVideoSize { return shouquVideoSize.width }
+@@ -130,6 +134,8 @@ enum MotorcycleProfile: String, CaseIterable {
+         if self == .wuyangNWG150 { return 600 }
+         if self == .nwt150Pro2025 { return 608 }
+         if self == .ufr150vvl { return 384 }
++        if self == .symHusky150 { return 352 }
++        if self == .symHusky300 { return 704 }
+         if self == .kove800XHard { return 800 }
+         if self == .shouqu5JPEG { return 480 }
+         if let shouquVideoSize { return shouquVideoSize.height }
+@@ -151,6 +157,7 @@ enum MotorcycleProfile: String, CaseIterable {
+     var defaultAddress: String {
+         if [.benelli552X2024Test2, .benelli552X2025, .benelli552X2026].contains(self) { return "192.168.0.1" }
+         if self == .zontes150D || self == .sundiroNS125LA || self == .kove450RRManIsland2 || self == .kove800XHard { return "192.168.13.1" }
++        if self == .symHusky150 || self == .symHusky300 { return "192.168.49.1" }
+         if self == .zongshenRT150E { return "" }
+         return transport == .yunmo ? "192.168.4.1" : ""
+     }
+@@ -160,6 +167,8 @@ enum MotorcycleProfile: String, CaseIterable {
+         if self == .shouqu62 { return "H.264 · TCP 10920" }
+         if self == .shouqu5JPEG { return "JPEG · TCP 10710" }
+         if shouquVideoSize != nil { return CWL("H.264 · 跟随仪表尺寸") }
++        if self == .symHusky150 { return CWL("EasyConn · H.264 · 800×352 · 20 FPS · 1.5Mbps") }
++        if self == .symHusky300 { return CWL("EasyConn · H.264 · 1600×704 超采样 → 800×352 · 30 FPS · 4Mbps") }
+         if self == .kove650 { return "ITY · H.264 · 1280×640 · 25 FPS" }
+         switch transport {
+         case .kove800XEY: return "592×800 · H.264 · 30 FPS"
+@@ -203,6 +212,9 @@ enum MotorcycleProfile: String, CaseIterable {
+         if self == .voge250RR {
+             return CWL("在仪表的手机互联页面选择苹果模式。在 iPhone「设置 → 无线局域网」加入仪表显示的 Wi-Fi，然后发送测试图案，或启动本机 CarPlay。仪表 IP 可留空自动查找。声音走 iPhone 或蓝牙。")
+         }
++        if self == .symHusky150 || self == .symHusky300 {
++            return CWL("加入车机热点 EASYCONN_5G-xxxx（默认密码 12345678），在『当前输出』选择本档位并点『使用当前 Wi-Fi 热点（AP）』，退出原厂 App 后启动 CarPlay。媒体/视频端口 10921/10920（150、300 实车均由此回连）；300 以 1600×704 超采样缩到车机协商的 800×352。")
++        }
+         var text = self == .shouqu ? CWL("首驱 480×208 已收到实车投屏成功反馈。先让 iPhone 加入仪表 Wi-Fi，启动仪表互联页面，再在这里启动 CarPlay。声音沿用 iPhone 或蓝牙。") : CWL("此车型尚未通过 CarWithin 实车验证。先让 iPhone 加入仪表 Wi-Fi，启动仪表互联页面，再在这里启动 CarPlay。声音沿用 iPhone 或蓝牙。")
+         if self == .kove625X {
+             return CWL("已收到凯越 625X 实车出画反馈。先打开仪表互联页面，让 iPhone 加入仪表 Wi-Fi，再启动 CarPlay。")
+@@ -289,6 +301,22 @@ enum MotorcycleProfile: String, CaseIterable {
+             return .init(width: 800, height: 480, fps: 24, bitrate: 4_194_304,
+                          label: title, discoversEasyConn: true, pxcVariant: .ns125la)
+         }
++        if self == .symHusky150 {
++            // 150 已实车出画的参数，保持 800×352 / 20fps / 1.5Mbps（改动前实测可投屏）。
++            return .init(width: 800, height: 352, fps: 20, bitrate: 1_500_000,
++                         label: title, discoversEasyConn: true, pxcVariant: .symHusky150,
++                         packageOverride: "net.easyconn.carman.motofun")
++        }
++        if self == .symHusky300 {
++            // 300 与 150 共用已验证的端口与包名之外的协议（10921/10920），
++            // 但 800×352 直接渲染会被 CarPlay 判定为小屏导致图标挤压、放大发糊；
++            // 改用 2 倍整数超采样 1600×704（与 800×352 同宽高比），由 fittedImage
++            // 通过 vImage 精确缩到车机协商的 800×352。帧率对齐车机 reference=30，
++            // 码率同实测清晰的 NS150GX。
++            return .init(width: 1600, height: 704, fps: 30, bitrate: 4_000_000,
++                         label: title, discoversEasyConn: true, pxcVariant: .symHusky300,
++                         packageOverride: "com.yunpiansong.motofun")
++        }
+         switch self {
+         case .kove800XEasyConn:
+             return .init(width: width, height: height, fps: 25, bitrate: 3_500_000,
+diff --git a/App/PxcConnection.swift b/App/PxcConnection.swift
+index 177efc4..007abc2 100644
+--- a/App/PxcConnection.swift
++++ b/App/PxcConnection.swift
+@@ -9,15 +9,20 @@ import Foundation
+ /// 4. 10921 上仪表下发采集配置与开流请求，10920 上仪表用 114 逐帧"拉"裸 H.264。
+ final class PxcConnection: @unchecked Sendable {
+     enum Variant: Equatable {
+-        case standard, standardHeartbeat, storr500, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl, easyConnLegacy, zontes150D, cfmoto800MTX, voge250RR, nwt150Pro2025
++        case standard, standardHeartbeat, storr500, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl, easyConnLegacy, zontes150D, cfmoto800MTX, voge250RR, nwt150Pro2025, symHusky150, symHusky300
+ 
+         var packageName: String? { self == .ns125la || usesWakeProbe ? "com.sundirohonda.app" : nil }
+-        var reverseMediaPorts: (media: UInt16, video: UInt16) { self == .zontes150D ? (10711, 10710) : (10921, 10920) }
++        /// 三阳 150/300 实车验证：CarWithin 的 PXC 路径下，车机回连的都是 10921（媒体）/10920（视频）。
++        /// 官方 motofun App 抓包里的 10711/10710 属于另一套会话，套到 CarWithin 会导致车机不回连、卡在“正在打开投屏”。
++        var reverseMediaPorts: (media: UInt16, video: UInt16) {
++            if self == .zontes150D { return (10711, 10710) }
++            return (10921, 10920)
++        }
+         var skipsEasyConnDiscovery: Bool { self == .ns150la || self == .ns150gx25 || self == .zontes150D || self == .cfmoto800MTX || self == .storr500 }
+         var usesWakeProbe: Bool { self == .ns150la || self == .ns150gx25 }
+         var respondsToEveryPull: Bool { self == .ufr150vvl || self == .ns150la || self == .ns150gx25 || self == .zontes150D || self == .voge250RR }
+         /// 800MT-X 需要主动保活。赛 600RS 多轮在开流后约 7 秒断线，复用相同的保活流程。
+-        var sendsControlHeartbeat: Bool { self == .cfmoto800MTX || self == .qj600RS || self == .standardHeartbeat }
++        var sendsControlHeartbeat: Bool { self == .cfmoto800MTX || self == .qj600RS || self == .standardHeartbeat || self == .symHusky150 || self == .symHusky300 }
+     }
+ 
+     struct MediaSize: Equatable {
+@@ -219,7 +224,7 @@ final class PxcConnection: @unchecked Sendable {
+         let requestedExtension = body.count >= 30 ? body[body.startIndex + 29] : 0
+         let extensionFlag: UInt8?
+         switch variant {
+-        case .easyConnLegacy, .standard, .standardHeartbeat, .storr500, .nwt150Pro2025, .qj600RS, .ns150gx25, .ufr150vvl, .cfmoto800MTX, .voge250RR: extensionFlag = requestedExtension
++        case .easyConnLegacy, .standard, .standardHeartbeat, .storr500, .nwt150Pro2025, .qj600RS, .ns150gx25, .ufr150vvl, .cfmoto800MTX, .voge250RR, .symHusky150, .symHusky300: extensionFlag = requestedExtension
+         case .yilianTravel, .zontes150D: extensionFlag = nil
+         case .ns150la: extensionFlag = nil
+         case .ns125la: extensionFlag = requestedExtension == 0 ? nil : requestedExtension
+@@ -231,7 +236,7 @@ final class PxcConnection: @unchecked Sendable {
+             : MediaSize(width: width & ~1, height: evenHeight, fps: fps)
+         let replyEncoder: UInt32
+         switch variant {
+-        case .easyConnLegacy, .standard, .standardHeartbeat, .storr500, .nwt150Pro2025, .qj600RS, .ns150gx25, .ufr150vvl, .cfmoto800MTX: replyEncoder = encoder == 0 ? 2 : encoder
++        case .easyConnLegacy, .standard, .standardHeartbeat, .storr500, .nwt150Pro2025, .qj600RS, .ns150gx25, .ufr150vvl, .cfmoto800MTX, .symHusky150, .symHusky300: replyEncoder = encoder == 0 ? 2 : encoder
+         case .ns150la, .ns125la: replyEncoder = 3
+         case .zontes150D: replyEncoder = 2
+         case .yilianTravel: replyEncoder = 0
+@@ -569,7 +574,7 @@ final class PxcConnection: @unchecked Sendable {
+         case Command.syncTime where variant == .cfmoto800MTX:
+             try travelClockReply(socket, request)
+         case Command.queryTime where variant == .ns125la || variant == .nwt150Pro2025
+-            || variant == .cfmoto800MTX || variant == .voge250RR:
++            || variant == .cfmoto800MTX || variant == .voge250RR || variant == .symHusky150 || variant == .symHusky300:
+             log("\(dashboard) 仪表请求同步时间")
+             try reply(socket, request, payload: try Self.queryTimeReply())
+         case Command.heartbeat &+ 1 where variant == .voge250RR: break
+@@ -601,7 +606,7 @@ final class PxcConnection: @unchecked Sendable {
+         default:
+             log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）",
+                        request.command, request.payload.count))
+-            if (variant == .ns125la || variant == .ns150gx25 || variant == .qj600RS || variant == .yilianTravel || variant == .cfmoto800MTX), Self.needsGenericAck(request.command) {
++            if (variant == .ns125la || variant == .ns150gx25 || variant == .qj600RS || variant == .yilianTravel || variant == .cfmoto800MTX || variant == .symHusky150 || variant == .symHusky300), Self.needsGenericAck(request.command) {
+                 try reply(socket, request, payload: Data())
+                 log(String(format: "\(dashboard) → 已回 0x%08x", request.command &+ 1))
+             }
+@@ -672,10 +677,12 @@ final class PxcConnection: @unchecked Sendable {
+             "encryptedHUID": signature.base64EncodedString(),
+             "bluetoothName": "CarWithin",
+             "supportH264IFrame": true,
+-            "supportFunction": variant == .cfmoto800MTX ? 128 : (variant == .ns125la ? supportFunction : 0),
++            "supportFunction": variant == .cfmoto800MTX ? 128 : ((variant == .ns125la || variant == .symHusky150 || variant == .symHusky300) ? supportFunction : 0),
+             "appVersionFingerPrint": variant == .ns125la ? "1.0.0" : "carwithin"
+         ]
+         if variant == .cfmoto800MTX { replyObject["supportSyncCorrectTime"] = false }
++        // 300 官方 motofun 身份应答明确带此字段，150 fork 实测不需要。
++        if variant == .symHusky300 { replyObject["mirrorRequestReconnect"] = true }
+         if variant.packageName != nil { replyObject["supportFunctionEx"] = 0 }
+         if variant == .zontes150D {
+             condition.lock()
+diff --git a/App/ReceiverViewController.swift b/App/ReceiverViewController.swift
+index 1481ca5..735088b 100644
+--- a/App/ReceiverViewController.swift
++++ b/App/ReceiverViewController.swift
+@@ -389,10 +389,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         case nwt150Pro2025 = 63
+         case cfmoto450MT = 64, cfmoto450NK = 65, cfmoto675NK = 66, cfmoto800NKAdvanced = 67
+         case wuyangNWF150 = 68, storr500 = 69, vogeDS625X = 70
++        case symHusky150 = 71, symHusky300 = 72
+         case carLinkDirect = 201
+         case declaredProtocol = 202
+         // Display order is independent of the persisted raw values above.
+-        static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard]
++        static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .symHusky150, .symHusky300, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard]
+         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
+         var isZXMoto: Bool { self == .zxmoto25 || self == .zxmoto26 }
+         var zxmotoPresetAddress: String? {
+@@ -502,6 +503,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+             case .kove450RR: return .kove450RR
+             case .kove450RRHighPerf: return .kove450RRHighPerf
+             case .ufr150vvl: return .ufr150vvl
++            case .symHusky150: return .symHusky150
++            case .symHusky300: return .symHusky300
+             default: return nil
+             }
+         }
+@@ -3155,6 +3158,7 @@ extension ReceiverViewController {
+     /// settings pages; the rest of this controller reads them directly.
+     fileprivate func configureSettingsControls() {
+         let brands: [(String, [HeadUnitOutput])] = [
++            (CWL("三阳"), [.symHusky150, .symHusky300]),
+             (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
+             (CWL("台铃"), [.tailing, .tailingSeven]),
+             (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3]),
+@@ -5416,10 +5420,14 @@ extension ReceiverViewController {
+     }
+ 
+     private func experimentSections() -> [SettingsSection] {
+-        var sections = [instrumentAutoStartSection(control: instrumentAutoStartSwitch), SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
++        let wirelessIdentity = UISwitch()
++        wirelessIdentity.isOn = AccessoryMessages.wirelessCarPlayExperiment
++        wirelessIdentity.addTarget(self, action: #selector(wirelessCarPlayIdentityChanged(_:)), for: .valueChanged)
++        var sections = [instrumentAutoStartSection(control: instrumentAutoStartSwitch), SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。「无线车机身份」是可回滚实验：开启后本机配件在 0x1D01 中声明无线 CarPlay 车机能力，用于试探 iOS 是否登记为完整车辆；关闭即恢复原有配件身份。切换后需停止并重新启动投屏。"), [
+             .action(CWL("测试本机传输能力"), icon: ("checkmark.shield.fill", .systemPink), detail: { [unowned self] in self.statusLabel.text }) { [unowned self] in
+                 self.testSameDeviceTransport()
+-            }
++            },
++            .control(CWL("无线车机身份（实验）"), icon: ("antenna.radiowaves.left.and.right", .systemBlue), wirelessIdentity)
+         ])]
+         if UIDevice.current.userInterfaceIdiom == .pad {
+             sections.append(SettingsSection(CWL("iPad 模式"), footer: CWL("接收其他 iPhone 的 CarPlay，或把这台设备的 CarPlay 投送到另一台 iPad。"), [.view(modeControl)]))
+@@ -5432,6 +5440,13 @@ extension ReceiverViewController {
+         return sections
+     }
+ 
++    @objc private func wirelessCarPlayIdentityChanged(_ control: UISwitch) {
++        UserDefaults.standard.set(control.isOn, forKey: AccessoryMessages.wirelessCarPlayExperimentKey)
++        log(control.isOn
++            ? CWL("已开启无线车机身份实验，停止并重新启动投屏后生效")
++            : CWL("已关闭无线车机身份实验，恢复原有配件身份"))
++    }
++
+     private func diagnosticsSection() -> SettingsSection {
+         var system = utsname(); uname(&system)
+         let model = withUnsafeBytes(of: &system.machine) {
+diff --git a/App/SameDeviceProbe.swift b/App/SameDeviceProbe.swift
+index 75eaa05..a042e4f 100644
+--- a/App/SameDeviceProbe.swift
++++ b/App/SameDeviceProbe.swift
+@@ -160,6 +160,17 @@ final class SameDeviceProbe {
+         case 0xaa05: authenticated = true; stage(CWL("iOS 已接受配件认证"))
+         case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
+         case 0x1d02: identified = true; stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
++        case 0x5702:
++            // 无线车机身份实验：iOS 在鉴权后会请求热点配置（0x5702），真实车机回 0x5703。
++            // 实验关闭时保持原有行为（只记录未处理消息），基线路径逐字节不变。
++            guard AccessoryMessages.wirelessCarPlayExperiment else {
++                onLog?(String(format: CWL("未处理的配件消息 0x%04X"), message.id))
++                return
++            }
++            try send(AccessoryMessages.wifiConfiguration(ssid: configuration.ssid,
++                                                        password: configuration.password,
++                                                        channel: configuration.wifiChannel))
++            onLog?(CWL("已按无线车机身份回应热点配置（0x5703）"))
+         case 0x1d03:
+             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
+             finish(CWL("iOS 拒绝了配件识别（0x1D03）：{1}", [String(describing: rejected)]))
+diff --git a/Sources/TDSCarKitCore/AccessoryMessages.swift b/Sources/TDSCarKitCore/AccessoryMessages.swift
+index 1a94bcc..76268f3 100644
+--- a/Sources/TDSCarKitCore/AccessoryMessages.swift
++++ b/Sources/TDSCarKitCore/AccessoryMessages.swift
+@@ -2,6 +2,15 @@ import Foundation
+ 
+ /// iAP2 accessory identification and wireless session request fields.
+ public enum AccessoryMessages {
++    /// 实验：让本机虚拟配件在 0x1D01 中以「无线 CarPlay 车机」身份声明能力，
++    /// 目的是试探 iOS 是否据此把它登记成完整车辆（从而在 设置 › 通用 › CarPlay
++    /// 里出现「锁定时允许 CarPlay」）。默认关闭，关闭时能力列表与基线逐字节一致。
++    /// 开关由「诊断与实验」页控制，关掉即可即时回滚；不需要重新打包。
++    public static let wirelessCarPlayExperimentKey = "tdsWirelessCarPlayIdentityExperiment"
++    public static var wirelessCarPlayExperiment: Bool {
++        UserDefaults.standard.object(forKey: wirelessCarPlayExperimentKey) as? Bool ?? false
++    }
++
+     public struct WiFi {
+         public let ssid: String
+         public let password: String
+@@ -26,7 +35,13 @@ public enum AccessoryMessages {
+         guard mac.count == 6 else { throw ProtocolError.malformed("accessory device ID") }
+         var fields = [string(0, name), string(1, "CP-Receiver-1"), string(2, "OEM"), string(3, "SN000001"),
+             string(4, "1.0.0"), string(5, "1.0.0"),
+-            IAP2Parameter(id: 6, value: Data([0x43, 1])), IAP2Parameter(id: 7, value: Data([0x43, 0])),
++            // 参数 6/7 = 配件会发送 / 可接收的 iAP2 消息 ID 列表（u16[]）。
++            // 基线只声明 0x4301 / 0x4300（最小有线形态）；实验开启时补齐无线车机
++            // 必需的能力：0x5703（热点配置应答）、0x5702 / 0x4E0D / 0x4E0E。
++            IAP2Parameter(id: 6, value: wirelessCarPlayExperiment
++                          ? Data([0x43, 0x01, 0x57, 0x03]) : Data([0x43, 1])),
++            IAP2Parameter(id: 7, value: wirelessCarPlayExperiment
++                          ? Data([0x43, 0x00, 0x57, 0x02, 0x4E, 0x0D, 0x4E, 0x0E]) : Data([0x43, 0])),
+             IAP2Parameter(id: 8, value: Data([0])), IAP2Parameter(id: 9, value: Data([0, 0])),
+             string(12, "en"), string(13, "en")]
+         fields.append(try group(16, [IAP2Parameter(id: 0, value: Data([0, 1])), string(1, "USBHost"),
+@@ -37,6 +52,17 @@ public enum AccessoryMessages {
+             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 4, value: Data())]))
+         return IAP2Message(id: 0x1d01, parameters: fields)
+     }
++    /// 0x5703 AccessoryWiFiConfiguration：无线车机在收到手机的 0x5702 后回传热点凭据。
++    /// 仅在无线车机身份实验开启时被 SameDeviceProbe 调用；参数布局与
++    /// startSession 的 wireless group 一致（0=SSID、1=密码、2=信道、4=安全类型）。
++    public static func wifiConfiguration(ssid: String, password: String, channel: UInt8) -> IAP2Message {
++        IAP2Message(id: 0x5703, parameters: [
++            string(0, ssid), string(1, password),
++            IAP2Parameter(id: 2, value: Data([channel])),
++            IAP2Parameter(id: 4, value: Data([password.isEmpty ? 0 : 2]))
++        ])
++    }
++
+     public static func startSession(address: String, port: UInt16, deviceID: String, wifi: WiFi? = nil) throws -> IAP2Message {
+         // sendCarPlayStartSessionManual calls appendU32TLV for parameter 2.
+         let portBytes = Data([0, 0, UInt8(truncatingIfNeeded: port >> 8), UInt8(truncatingIfNeeded: port)])
+diff --git a/Tools/MotorcycleProtocolSmoke.swift b/Tools/MotorcycleProtocolSmoke.swift
+index 7add58d..339a94b 100644
+--- a/Tools/MotorcycleProtocolSmoke.swift
++++ b/Tools/MotorcycleProtocolSmoke.swift
+@@ -11,7 +11,15 @@ private final class Box<T>: @unchecked Sendable {
+     func set(_ value: T) { lock.lock(); self.value = value; lock.unlock() }
+ }
+ enum PxcConnection {
+-    enum Variant { case standard, standardHeartbeat, storr500, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl, easyConnLegacy, zontes150D, cfmoto800MTX, voge250RR, nwt150Pro2025 }
++    enum Variant {
++        case standard, standardHeartbeat, storr500, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl, easyConnLegacy, zontes150D, cfmoto800MTX, voge250RR, nwt150Pro2025, symHusky150, symHusky300
++
++        /// 与 App/PxcConnection.swift 保持一致：三阳 150/300 均回连 10921/10920。
++        var reverseMediaPorts: (media: UInt16, video: UInt16) {
++            if self == .zontes150D { return (10711, 10710) }
++            return (10921, 10920)
++        }
++    }
+ }
+ struct CfmotoProfile {
+     let width: Int; let height: Int; let fps: Int; let bitrate: Int; let label: String
+@@ -38,7 +46,7 @@ final class ThinkerRideBLE {
+                          .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .ns150la, .sundiroNS125LA,
+                          .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR,
+                          .kove800XEasyConn, .kove450RRHighPerf, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .zontes150D,
+-                         .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .wuyangNWF150, .storr500, .vogeDS625X]),
++                         .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .wuyangNWF150, .storr500, .vogeDS625X, .symHusky150, .symHusky300]),
+             (.yunmo, [.kove625X, .moriniXCape1200]),
+             (.thinkerRide, [.kove450Rally, .kove800X, .kove450R]),
+             (.shouqu, [.shouqu, .shouqu5, .shouqu62, .shouqu5JPEG]),
+@@ -132,9 +140,28 @@ final class ThinkerRideBLE {
+         }
+         let rt150e = MotorcycleProfile.zongshenRT150E.pxcProfile
+         try expect(rt150e.width == 480 && rt150e.height == 720 && rt150e.fps == 24 && rt150e.pxcVariant == .ns125la && rt150e.packageOverride == "net.easyconn.carman.easyride", "RT150E portrait PXC settings")
+-        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.packageOverride != nil } == [.zongshenRT150E, .ufr150vvl, .zontes150D], "PXC package override limited to the designated profiles")
+-        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant != .standard } == [.cfmoto800MTX, .zontes368G, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .cfmoto500SR, .kove800XEasyConn, .voge250RR, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .zontes150D] + motoplay + [.wuyangNWF150, .storr500, .vogeDS625X],
++        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.packageOverride != nil } == [.zongshenRT150E, .ufr150vvl, .zontes150D, .symHusky150, .symHusky300], "PXC package override limited to the designated profiles")
++        try expect(MotorcycleProfile.allCases.filter { $0.pxcProfile.pxcVariant != .standard } == [.cfmoto800MTX, .zontes368G, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .nwt150Pro2025, .zongshenRT150E, .ufr150vvl, .qjSaisai600RS, .cfmoto500SR, .kove800XEasyConn, .voge250RR, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .zontes150D] + motoplay + [.wuyangNWF150, .storr500, .vogeDS625X, .symHusky150, .symHusky300],
+                    "only known profiles use nonstandard PXC variants")
++        try expect(MotorcycleProfile.symHusky150.pxcProfile.pxcVariant == .symHusky150
++                   && MotorcycleProfile.symHusky150.pxcProfile.packageOverride == "net.easyconn.carman.motofun",
++                   "Husky 150 keeps the fork-verified package and variant")
++        try expect(MotorcycleProfile.symHusky300.pxcProfile.pxcVariant == .symHusky300
++                   && MotorcycleProfile.symHusky300.pxcProfile.packageOverride == "com.yunpiansong.motofun",
++                   "Husky 300 uses the official motofun package and variant")
++        try expect(PxcConnection.Variant.symHusky150.reverseMediaPorts.media == 10921
++                   && PxcConnection.Variant.symHusky150.reverseMediaPorts.video == 10920
++                   && PxcConnection.Variant.symHusky300.reverseMediaPorts.media == 10921
++                   && PxcConnection.Variant.symHusky300.reverseMediaPorts.video == 10920,
++                   "Husky 150/300 share the CarWithin-verified 10921/10920 ports")
++        try expect(MotorcycleProfile.symHusky150.width == 800 && MotorcycleProfile.symHusky150.height == 352
++                   && MotorcycleProfile.symHusky150.pxcProfile.fps == 20
++                   && MotorcycleProfile.symHusky150.pxcProfile.bitrate == 1_500_000,
++                   "Husky 150 keeps the fork-verified 800x352 / 20fps / 1.5Mbps output")
++        try expect(MotorcycleProfile.symHusky300.width == 1600 && MotorcycleProfile.symHusky300.height == 704
++                   && MotorcycleProfile.symHusky300.pxcProfile.fps == 30
++                   && MotorcycleProfile.symHusky300.pxcProfile.bitrate == 4_000_000,
++                   "Husky 300 renders at 1600x704 supersampling and outputs 800x352 / 30fps / 4Mbps")
+         try expect(MotorcycleProfile.cfmoto700MT.autoStartPxcProfile != nil
+                    && MotorcycleProfile.benelli552X2025.autoStartPxcProfile == nil
+                    && MotorcycleProfile.kove450RR.autoStartPxcProfile == nil,
+diff --git a/android/app/src/main/java/com/example/carwithin/InstrumentOutput.kt b/android/app/src/main/java/com/example/carwithin/InstrumentOutput.kt
+index 18f3e0d..88232b0 100644
+--- a/android/app/src/main/java/com/example/carwithin/InstrumentOutput.kt
++++ b/android/app/src/main/java/com/example/carwithin/InstrumentOutput.kt
+@@ -71,7 +71,16 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
+     VOGE_SR250GT("无极 SR250GT 二代 Pro 7 寸（实验）",
+         StreamProfile.easyConn(1024, 608, 30, 3500000, StreamProfile.Transport.VOGE_SR250GT_TCP)),
+     ZXMOTO_500RR_2025("张雪 500RR 25 款（实验）", StreamProfile.zxmoto500rrProfile()),
+-    ZXMOTO_500RR_2026("张雪 500RR 26 款（实验）", StreamProfile.zxmoto500rrProfile());
++    ZXMOTO_500RR_2026("张雪 500RR 26 款（实验）", StreamProfile.zxmoto500rrProfile()),
++    // CarPlay/投屏源画布对齐同车机实测清晰的 NS150GX：1600×700 超采样后再缩放到车机协商尺寸，
++    // 避免 800×352 直接渲染导致的图标挤压与模糊。码率/帧率同为 4Mbps/30fps。
++    SYM_HUSKY_150("Husky 150",
++        StreamProfile.easyConn(800, 352, 20, 1500000, StreamProfile.Transport.SYM_HUSKY_TCP)),
++    // 300 与 150 共用端口 10921/10920；仅官方包名不同。
++    // 源画布用 2 倍整数超采样 1600×704（与车机协商的 800×352 同宽高比），
++    // 帧率对齐车机 reference=30；150 保持已验证的 800×352/20fps/1.5M 不动。
++    SYM_HUSKY_300("Husky ADV 300",
++        StreamProfile.easyConn(1600, 704, 30, 4000000, StreamProfile.Transport.SYM_HUSKY_300_TCP));
+ 
+     val isInstrument get() = profile != null
+     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_FIVE_JPEG || this == SHOUQU_62
+@@ -79,13 +88,15 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
+     val usesThinkerRide get() = profile?.transport() == StreamProfile.Transport.THINKERRIDE_TCP
+     val usesEasyConnBle get() = profile?.easyConnBle() == true
+     val is500rr get() = profile?.zxmoto500rr() == true
++    val isSymHusky get() = this == SYM_HUSKY_150 || this == SYM_HUSKY_300
+     val supportsAp get() = apGateway != null || usesNamedAp || usesThinkerRide
+     val apGateway get() = if (this == HONDA_NWF150) "192.168.0.1" else when (profile?.transport()) {
+         StreamProfile.Transport.ZXMOTO_500RR_TCP -> if (this == ZXMOTO_500RR_2025) "192.168.13.1" else "192.168.21.1"
+         StreamProfile.Transport.YUNMO_TCP -> "192.168.4.1"
+         StreamProfile.Transport.KOVE_450RR_TCP, StreamProfile.Transport.KOVE_800X_EY_TCP,
+         StreamProfile.Transport.ZONTES_150D_TCP -> "192.168.13.1"
+-        StreamProfile.Transport.NWT150_PRO_2025_TCP -> "192.168.49.1"
++        StreamProfile.Transport.NWT150_PRO_2025_TCP, StreamProfile.Transport.SYM_HUSKY_TCP,
++        StreamProfile.Transport.SYM_HUSKY_300_TCP -> "192.168.49.1"
+         else -> null
+     }
+ 
+@@ -115,6 +126,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
+         BENELLI_TRK, BENELLI_552X_2024, VOGE_DS800X, VOGE_SR150C, ZONTES_150D, ZONTES_368E, ZONTES_368G, ZONTES_703RR, QJ_SRT550, KOVE_450RR_HP, KOVE_450RR_MAN_ISLAND_1, KOVE_450R_2024 -> false
+         ZXMOTO_820R -> name?.matches(Regex("(?i)(?:iteAP|ZXMOTO-[A-Za-z0-9-]+)")) == true
+         HAOJUE_UFR150_VVL, QJ_SAI_600_RS, KOVE_800X_TRAVEL_2023 -> false
++        SYM_HUSKY_150, SYM_HUSKY_300 -> name?.startsWith("EASYCONN", ignoreCase = true) == true
+         BROWSER, WUYANG_NWT150_PRO_2025 -> false
+         else -> DeviceCatalog.ninebotCandidate(name)
+     }
+@@ -191,16 +203,21 @@ internal class VideoPreview {
+         }
+     }
+ 
+-    fun source(profile: StreamProfile, displayArea: OutputDisplayArea): MirrorSession.FrameSource = object : MirrorSession.FrameSource {
++    fun source(profile: StreamProfile, displayArea: OutputDisplayArea, appContext: Context? = null): MirrorSession.FrameSource = object : MirrorSession.FrameSource {
+         private var drawn = -1L
++        private var drawnBucket = -1L
+         private var fresh = false
+         private var updates = 0L
+         private val area = RectF()
+         private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
++        private val clockRect = RectF()
++        private val clockFormat = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+ 
+         override fun draw(canvas: Canvas, paint: Paint, frame: Int): Boolean = synchronized(this@VideoPreview) {
+             val picture = bitmap ?: return@synchronized false
+-            if (drawn != serial) {
++            val currentBucket = System.currentTimeMillis() / 15_000L
++            val statusTicked = profile.symHusky() && drawnBucket != currentBucket
++            if (drawn != serial || statusTicked) {
+                 val displayArea = displayArea.bounded(canvas.width, canvas.height)
+                 val usableWidth = canvas.width - displayArea.left - displayArea.right
+                 val usableHeight = canvas.height - displayArea.top - displayArea.bottom
+@@ -215,16 +232,111 @@ internal class VideoPreview {
+                     drawBatteryCard(canvas, cardPaint, it, displayArea.left.toFloat(), displayArea.top.toFloat(),
+                         usableWidth.toFloat(), usableHeight.toFloat())
+                 }
++                if (profile.symHusky()) {
++                    drawStatusOverlay(canvas, displayArea.left.toFloat(), displayArea.top.toFloat(), usableWidth.toFloat())
++                }
+                 canvas.restore()
+                 drawn = serial
++                drawnBucket = currentBucket
+                 fresh = true
+                 updates++
+             }
+             true
+         }
+ 
++                private fun readPhoneStatus(): Pair<String, Int> {
++            val ctx = appContext ?: return "" to Color.WHITE
++            var batteryPct = -1
++            var charging = false
++            runCatching {
++                val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
++                if (bm != null) {
++                    batteryPct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
++                    charging = bm.isCharging
++                }
++            }
++            var netLabel = ""
++            runCatching {
++                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
++                val hasCell = cm?.allNetworks?.any {
++                    cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
++                } == true
++                if (hasCell) {
++                    val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
++                    val netType = if (ctx.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
++                        @Suppress("DEPRECATION")
++                        tm?.dataNetworkType ?: 0
++                    } else 0
++                    netLabel = when (netType) {
++                        android.telephony.TelephonyManager.NETWORK_TYPE_NR -> "5G"
++                        android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> "4G"
++                        else -> "移动网"
++                    }
++                }
++            }
++            val batText = if (batteryPct in 0..100) "${if (charging) "⚡" else ""}$batteryPct%" else ""
++            val subText = listOf(netLabel, batText).filter { it.isNotEmpty() }.joinToString(" · ")
++            val batColor = when {
++                charging || batteryPct >= 30 -> Color.rgb(110, 231, 183)
++                batteryPct >= 15 -> Color.rgb(252, 211, 77)
++                batteryPct >= 0 -> Color.rgb(252, 165, 165)
++                else -> Color.WHITE
++            }
++            return subText to batColor
++        }
++
++        private fun drawStatusOverlay(canvas: Canvas, left: Float, top: Float, usableWidth: Float) {
++            val timeText = clockFormat.format(java.util.Date())
++            val (subText, subColor) = readPhoneStatus()
++
++            cardPaint.typeface = android.graphics.Typeface.DEFAULT_BOLD
++            cardPaint.textSize = 50f
++            val timeW = cardPaint.measureText(timeText)
++            val timeFm = cardPaint.fontMetrics
++            val timeH = timeFm.descent - timeFm.ascent
++
++            cardPaint.textSize = 22f
++            val subW = if (subText.isNotEmpty()) cardPaint.measureText(subText) else 0f
++            val subFm = cardPaint.fontMetrics
++            val subH = if (subText.isNotEmpty()) (subFm.descent - subFm.ascent) else 0f
++
++            val padX = 20f
++            val padY = 10f
++            val gap = if (subText.isNotEmpty()) 4f else 0f
++            val boxW = maxOf(timeW, subW) + padX * 2
++            val boxH = timeH + gap + subH + padY * 2
++            val right = left + usableWidth - 10f
++            val boxTop = top + 120f
++            clockRect.set(right - boxW, boxTop, right, boxTop + boxH)
++
++            cardPaint.style = Paint.Style.FILL
++            cardPaint.color = Color.argb(220, 16, 20, 26)
++            canvas.drawRoundRect(clockRect, 16f, 16f, cardPaint)
++
++            cardPaint.style = Paint.Style.STROKE
++            cardPaint.strokeWidth = 1.8f
++            cardPaint.color = Color.argb(95, 255, 255, 255)
++            canvas.drawRoundRect(clockRect, 16f, 16f, cardPaint)
++
++            cardPaint.style = Paint.Style.FILL
++            cardPaint.textAlign = Paint.Align.CENTER
++            cardPaint.color = Color.WHITE
++            cardPaint.textSize = 50f
++            val timeBaseline = boxTop + padY - timeFm.ascent
++            canvas.drawText(timeText, clockRect.centerX(), timeBaseline, cardPaint)
++
++            if (subText.isNotEmpty()) {
++                cardPaint.color = subColor
++                cardPaint.textSize = 22f
++                val subBaseline = boxTop + padY + timeH + gap - subFm.ascent
++                canvas.drawText(subText, clockRect.centerX(), subBaseline, cardPaint)
++            }
++            cardPaint.textAlign = Paint.Align.LEFT
++        }
++
+         override fun hasFreshFrame(): Boolean = synchronized(this@VideoPreview) {
+-            bitmap != null && (drawn != serial || fresh)
++            val statusTicked = profile.symHusky() && drawnBucket != (System.currentTimeMillis() / 15_000L)
++            bitmap != null && (drawn != serial || fresh || statusTicked)
+         }
+         override fun freshFrame() = fresh
+         override fun observeFrames(listener: Runnable?): Boolean = synchronized(this@VideoPreview) {
+@@ -250,7 +362,7 @@ internal class InstrumentOutput(
+     onAcknowledged: (Long) -> Unit,
+     onTransportLost: (String) -> Unit,
+ ) {
+-    private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea), object : MirrorSession.Listener {
++    private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea, context.applicationContext), object : MirrorSession.Listener {
+         override fun log(message: String) {
+             if (!message.startsWith("FPS：") && !message.startsWith("手机耗时") &&
+                 !message.startsWith("新来源帧") && !message.startsWith("封包/发送") &&
+diff --git a/android/app/src/main/java/com/example/carwithin/MainActivity.kt b/android/app/src/main/java/com/example/carwithin/MainActivity.kt
+index 56b666f..122aa50 100644
+--- a/android/app/src/main/java/com/example/carwithin/MainActivity.kt
++++ b/android/app/src/main/java/com/example/carwithin/MainActivity.kt
+@@ -132,6 +132,7 @@ import kotlinx.coroutines.launch
+ 
+ // Keep supported brands and their presets in the order used by the iOS output menu.
+ private val instrumentBrands = listOf(
++    "三阳" to listOf(InstrumentModel.SYM_HUSKY_150, InstrumentModel.SYM_HUSKY_300),
+     "九号" to listOf(InstrumentModel.NINEBOT_JPEG, InstrumentModel.NINEBOT_FIVE, InstrumentModel.NINEBOT_SEVEN),
+     "台铃" to listOf(InstrumentModel.TAILING),
+     "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I, InstrumentModel.ZEEHO_AE6, InstrumentModel.ZEEHO_AE3),
+@@ -684,7 +685,7 @@ class MainActivity : ComponentActivity() {
+                                                     navigationPreferences.edit().putBoolean("full_amap", enabled).apply()
+                                                 })
+                                             })
+-                                            if ((fullAmapEnabled || state.model == InstrumentModel.CFMOTO_800MTX) &&
++                                            if ((fullAmapEnabled || state.model == InstrumentModel.CFMOTO_800MTX || state.model.isSymHusky) &&
+                                                 state.model != InstrumentModel.BROWSER) {
+                                                 Rule()
+                                                 var resolutionExpanded by remember { mutableStateOf(false) }
+diff --git a/android/app/src/main/java/com/example/carwithin/P2pController.java b/android/app/src/main/java/com/example/carwithin/P2pController.java
+index 0b22c7d..92f56e8 100644
+--- a/android/app/src/main/java/com/example/carwithin/P2pController.java
++++ b/android/app/src/main/java/com/example/carwithin/P2pController.java
+@@ -150,8 +150,14 @@ public final class P2pController {
+ 
+     private boolean matchesGroup(WifiP2pGroup group) {
+         WifiP2pDevice owner=group.getOwner();
+-        return !group.isGroupOwner() && owner!=null &&
+-                target.matchesOwner(owner.deviceName,group.getNetworkName(),owner.deviceAddress);
++        if (group.isGroupOwner() || owner==null) return false;
++        if (target.matchesOwner(owner.deviceName,group.getNetworkName(),owner.deviceAddress)) return true;
++        if (target.name().toUpperCase(Locale.ROOT).startsWith("EASYCONN")) {
++            String dev = owner.deviceName == null ? "" : owner.deviceName.toUpperCase(Locale.ROOT);
++            String net = group.getNetworkName() == null ? "" : group.getNetworkName().toUpperCase(Locale.ROOT);
++            return dev.contains("EASYCONN") || net.contains("EASYCONN");
++        }
++        return false;
+     }
+ 
+     private void updateStatus(String message) {
+@@ -187,6 +193,11 @@ public final class P2pController {
+                     return;
+                 }
+                 if(info.isGroupOwner||!matchesGroup(group)) {
++                    WifiP2pDevice owner = group.getOwner();
++                    listener.log("P2P 核对失败：isGO=" + info.isGroupOwner
++                            + " ownerName=" + (owner == null ? "null" : owner.deviceName)
++                            + " ownerMac=" + (owner == null ? "null" : owner.deviceAddress)
++                            + " net=" + group.getNetworkName());
+                     fail("P2P 组主身份与所选仪表不符，连接未通过核对");
+                     return;
+                 }
+diff --git a/android/app/src/main/java/com/example/carwithin/ProjectionService.kt b/android/app/src/main/java/com/example/carwithin/ProjectionService.kt
+index 37a419a..465d869 100644
+--- a/android/app/src/main/java/com/example/carwithin/ProjectionService.kt
++++ b/android/app/src/main/java/com/example/carwithin/ProjectionService.kt
+@@ -532,18 +532,37 @@ class ProjectionService : Service() {
+         val candidates = connectivity.allNetworks.mapNotNull { network ->
+             if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) return@mapNotNull null
+             val properties = connectivity.getLinkProperties(network) ?: return@mapNotNull null
+-            val gateway = if (model.usesThinkerRide) null else {
+-                properties.routes.firstNotNullOfOrNull { candidate ->
++            if (model.isSymHusky && properties.interfaceName?.startsWith("p2p", ignoreCase = true) == true) return@mapNotNull null
++            val local = properties.linkAddresses.firstNotNullOfOrNull { it.address as? Inet4Address } ?: return@mapNotNull null
++            if (model.isSymHusky && local.hostAddress == address) return@mapNotNull null
++            var gateway: Inet4Address? = null
++            if (!model.usesThinkerRide) {
++                gateway = properties.routes.firstNotNullOfOrNull { candidate ->
+                     val ip = candidate.gateway as? Inet4Address
+-                    ip?.takeIf { candidate.isDefaultRoute && (address == null || ip.hostAddress == address) }
+-                } ?: return@mapNotNull null
++                    ip?.takeIf {
++                        !ip.isAnyLocalAddress &&
++                            (candidate.isDefaultRoute || model.isSymHusky) &&
++                            (address == null || ip.hostAddress == address)
++                    }
++                }
++                if (gateway == null && model.isSymHusky && address != null) {
++                    val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
++                    val ssid = runCatching { wifi.connectionInfo.ssid }.getOrNull()?.removeSurrounding("\"")
++                    if (local.hostAddress?.startsWith("192.168.49.") == true || model.matches(ssid)) {
++                        gateway = runCatching { java.net.InetAddress.getByName(address) as Inet4Address }.getOrNull()
++                    }
++                }
++                if (gateway == null) {
++                    val found = properties.routes.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }.distinct().joinToString(",")
++                    record("AP 候选网络 ${properties.interfaceName} 本机=${local.hostAddress} 网关=[$found] 未匹配 $address")
++                    return@mapNotNull null
++                }
+             }
+             if (model.usesNamedAp) {
+                 val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                 val ssid = runCatching { wifi.connectionInfo.ssid }.getOrNull()?.removeSurrounding("\"")
+                 if (!model.matches(ssid)) return@mapNotNull null
+             }
+-            val local = properties.linkAddresses.firstNotNullOfOrNull { it.address as? Inet4Address } ?: return@mapNotNull null
+             P2pController.Route(null, properties.interfaceName.orEmpty(), local, gateway, network)
+         }
+         val target = if (model.usesThinkerRide) {
+@@ -562,6 +581,7 @@ class ProjectionService : Service() {
+         if (model.is500rr) settings.edit().putString("gateway_" + model.name, address).apply()
+         apRoute = true
+         route = target
++        record("AP 已连接：${target.iface()} 本机=${target.local().hostAddress} 网关=${target.remote()?.hostAddress}")
+         mutableState.update { it.copy(connected = true, connection = "已连接仪表热点 · AP") }
+         if (autoOutput) startOutput(false)
+     }
+@@ -681,7 +701,7 @@ class ProjectionService : Service() {
+         } else null
+         val fullAmap = Build.VERSION.SDK_INT >= 29 &&
+             getSharedPreferences("android_navigation", MODE_PRIVATE).getBoolean("full_amap", false)
+-        val usesPortraitDefault = state.value.model == InstrumentModel.CFMOTO_800MTX
++        val usesPortraitDefault = state.value.model == InstrumentModel.CFMOTO_800MTX || state.value.model.isSymHusky
+         val (preferredWidth, preferredHeight) = if (fullAmap || usesPortraitDefault) {
+             resolvedCanvasFor(state.value.resolutionMode)
+         } else if (state.value.model.isInstrument) {
+diff --git a/android/app/src/main/java/com/example/carwithin/StreamProfile.java b/android/app/src/main/java/com/example/carwithin/StreamProfile.java
+index a988f9b..e58f797 100644
+--- a/android/app/src/main/java/com/example/carwithin/StreamProfile.java
++++ b/android/app/src/main/java/com/example/carwithin/StreamProfile.java
+@@ -8,7 +8,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
+     public enum Scale { FIT, CROP, STRETCH }
+     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
+      *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
+-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP, THINKERRIDE_TCP, EASYCONN_BLE_TCP, CFMOTO_800MTX_TCP, ZONTES_150D_TCP, NWT150_PRO_2025_TCP, ZXMOTO_820R_TCP, UFR150VVL_TCP, QJ600RS_TCP, KOVE800X_TRAVEL23_TCP, RC401_TCP, VOGE_SR250GT_TCP, ZXMOTO_500RR_TCP }
++    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP, THINKERRIDE_TCP, EASYCONN_BLE_TCP, CFMOTO_800MTX_TCP, ZONTES_150D_TCP, NWT150_PRO_2025_TCP, ZXMOTO_820R_TCP, UFR150VVL_TCP, QJ600RS_TCP, KOVE800X_TRAVEL23_TCP, RC401_TCP, VOGE_SR250GT_TCP, ZXMOTO_500RR_TCP, SYM_HUSKY_TCP, SYM_HUSKY_300_TCP }
+     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
+         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT,false);
+     }
+@@ -62,6 +62,9 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
+         return new StreamProfile(width,height,fps,bitrate,0,Scale.FIT,Codec.H264,80,variant);
+     }
+     boolean rc401(){return transport==Transport.RC401_TCP;}
++    /** 150 与 300 共用 EasyConn 握手，但端口/包名不同，必须分开判定。 */
++    boolean symHusky(){return transport==Transport.SYM_HUSKY_TCP || symHusky300();}
++    boolean symHusky300(){return transport==Transport.SYM_HUSKY_300_TCP;}
+     boolean hondaWake(){return transport==Transport.NS150LA_TCP || transport==Transport.NS150GX_TCP;}
+     boolean hondaTft(){return transport==Transport.NS125LA_TCP || transport==Transport.RT150E_TCP;}
+     boolean nwt150Pro2025(){return transport==Transport.NWT150_PRO_2025_TCP;}
+@@ -74,8 +77,11 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
+     boolean qj600Rs(){return transport==Transport.QJ600RS_TCP;}
+     boolean travel23(){return transport==Transport.KOVE800X_TRAVEL23_TCP;}
+     boolean easyConn(){return transport==Transport.EASYCONN_TCP || hondaWake() || hondaTft() || easyConnBle() || usesMtxHandshake() || zontes150D() || nwt150Pro2025()
+-        || ufr150Vvl() || qj600Rs() || travel23() || rc401();}
++        || ufr150Vvl() || qj600Rs() || travel23() || rc401() || symHusky();}
+     String pxcPackage(String fallback) {
++        // 300 官方 motofun 抓包明确使用 com.yunpiansong.motofun；150 fork 实测用 net.easyconn.carman.motofun。
++        if (symHusky300()) return "com.yunpiansong.motofun";
++        if (symHusky()) return "net.easyconn.carman.motofun";
+         if (rc401()) return "net.easyconn.carman.neutral";
+         if (ufr150Vvl()) return "com.steelmate.hjcnmoto";
+         return (transport==Transport.RT150E_TCP || easyConnBle() || zontes150D()) ? "net.easyconn.carman.easyride" :
+diff --git a/android/app/src/main/java/com/example/carwithin/TailingConnection.java b/android/app/src/main/java/com/example/carwithin/TailingConnection.java
+index bf76050..aff76e8 100644
+--- a/android/app/src/main/java/com/example/carwithin/TailingConnection.java
++++ b/android/app/src/main/java/com/example/carwithin/TailingConnection.java
+@@ -54,6 +54,7 @@ final class TailingConnection implements AutoCloseable {
+     private boolean loggedMediaHeartbeat;
+     private boolean zeeho(){return profile.isZeeho();}
+     private boolean qj550Es(){return profile.qj550Es();}
++    // 三阳 150/300 均由车机回连 10920（视频）/ 10921（媒体），实车验证一致；10710/10711 仅 zontes150D 使用。
+     private int videoPort(){return profile.zontes150D()?10710:10920;}
+     private int mediaPort(){return profile.zontes150D()?10711:10921;}
+     private volatile int mediaWidth,mediaHeight;
+@@ -390,6 +391,7 @@ final class TailingConnection implements AutoCloseable {
+                 continue;
+             }
+             boolean startsKeepalive = profile.usesMtxHandshake() && (command==0x10000 || command==0x20000)
++                || profile.symHusky() && (command==0x10000 || command==0x20000 || command==0x70000000 || command==0x10030)
+                 || (profile.qj600Rs() || profile.travel23()) && (command==0x10430 || command==0x10450);
+             if (startsKeepalive && !keepaliveStarted) {
+                 keepaliveStarted = true;
+@@ -477,7 +479,7 @@ final class TailingConnection implements AutoCloseable {
+                 }
+                 case 0x10450 -> {
+                     if (!profile.hondaWake() && !profile.hondaTft() && !profile.rc401() && !profile.easyConnBle() && !profile.usesMtxHandshake()
+-                        && !profile.zontes150D() && !profile.nwt150Pro2025()) continue;
++                        && !profile.zontes150D() && !profile.nwt150Pro2025() && !profile.symHusky()) continue;
+                     listener.log("EasyConn 10922 收到时间同步 0x10450");
+                     long now=System.currentTimeMillis();
+                     TimeZone zone=TimeZone.getDefault();
+@@ -498,6 +500,7 @@ final class TailingConnection implements AutoCloseable {
+                     rsa.init(Cipher.ENCRYPT_MODE,keys.getPrivate());
+                     byte[] signed = rsa.doFinal(identity.getBytes(StandardCharsets.UTF_8));
+                     if (profile.zontes150D()) signedIdentity = signed;
++                    listener.log("EasyConn 0x10010: pxc=" + info.optString("pxcVersion") + " fn=" + info.optInt("supportFunction") + " hu=" + info.optString("HUName"));
+                     boolean easyRideLike = profile.hondaTft() || profile.easyConnBle();
+                     JSONObject replyObj=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId)
+                         .put("phoneBrand",Build.BRAND).put("phoneModel",Build.MODEL).put("phoneOs","Android")
+@@ -506,10 +509,12 @@ final class TailingConnection implements AutoCloseable {
+                         .put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
+                         .put("encryptedHUID",Base64.encodeToString(signed,Base64.NO_WRAP))
+                         .put("bluetoothName","CarWithin").put("supportH264IFrame",true)
+-                        .put("supportFunction",profile.usesMtxHandshake()?128:(easyRideLike?info.optInt("supportFunction"):0))
++                        .put("supportFunction",profile.usesMtxHandshake()?128:((easyRideLike||profile.symHusky())?info.optInt("supportFunction"):0))
+                         .put("appVersionFingerPrint",easyRideLike?"1.0.0":"carwithin");
+                     if (profile.easyConnBle()) replyObj.put("supportFunctionEx",0);
+                     if (profile.usesMtxHandshake()) replyObj.put("supportSyncCorrectTime",false);
++                    // 300 官方 motofun 身份应答明确带此字段，150 fork 实测不需要。
++                    if (profile.symHusky300()) replyObj.put("mirrorRequestReconnect",true);
+                     response=replyObj.toString();
+                     sendControl(socket,command+1,request.id(),response);
+                     instrumentIdentity=identity;
+@@ -547,13 +552,16 @@ final class TailingConnection implements AutoCloseable {
+                     listener.log("EasyConn 10922 其他命令 0x" + Integer.toHexString(command) + " (" + request.payload().length + "B)");
+                     int high=command & 0xff000000;
+                     if ((!profile.hondaTft() && !profile.easyConnBle() && !profile.usesMtxHandshake() && !profile.qj600Rs() &&
+-                        !profile.travel23() && profile.transport()!=StreamProfile.Transport.NS150GX_TCP) ||
++                        !profile.travel23() && !profile.symHusky() && profile.transport()!=StreamProfile.Transport.NS150GX_TCP) ||
+                         (command & 1)!=0 || high==0x80000000 || high==0x60000000 ||
+                         command==0x40010 || command==0x30020 || command==0x30030 ||
+                         command==0x30040 || command==0x102b0) continue;
+                 }
+             }
+             sendControl(socket,command+1,request.id(),response);
++            if (profile.symHusky() && command != 0x70000000 && command != 0x10000) {
++                listener.log("EasyConn 10922 已回复 0x" + Integer.toHexString(command + 1));
++            }
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/com/example/carwithin/TailingProtocol.java b/android/app/src/main/java/com/example/carwithin/TailingProtocol.java
+index b763609..61398e3 100644
+--- a/android/app/src/main/java/com/example/carwithin/TailingProtocol.java
++++ b/android/app/src/main/java/com/example/carwithin/TailingProtocol.java
+@@ -7,17 +7,48 @@ import java.nio.charset.StandardCharsets;
+ /** Independently implemented from the Android TL-DASH-V2 wire capture. */
+ public final class TailingProtocol {
+     private TailingProtocol() {}
++
++    /* ===== 握手帧全量日志（抓包排障用，TAG=CW_FRAME）=====
++     * 默认开启。抓完日志后把 dumpFrames 改成 false 重新编译即可关闭。
++     * TX=手机发给车机，RX=车机发给手机。可 adb logcat -s CW_FRAME:I 单独抓取。
++     */
++    public static volatile boolean dumpFrames = true;
++    private static final String LOG_TAG = "CW_FRAME";
++    private static String preview(byte[] payload) {
++        if (payload == null || payload.length == 0) return "";
++        String raw = new String(payload, StandardCharsets.UTF_8);
++        boolean printable = true;
++        for (int i = 0; i < raw.length(); i++) {
++            char c = raw.charAt(i);
++            if ((c < 32 && c != '\n' && c != '\r' && c != '\t') || c == 65535) { printable = false; break; }
++        }
++        if (printable) return "json=" + raw;
++        StringBuilder sb = new StringBuilder("hex=");
++        for (int i = 0; i < Math.min(payload.length, 96); i++) sb.append(String.format("%02x", payload[i] & 255));
++        if (payload.length > 96) sb.append("...(").append(payload.length).append("B)");
++        return sb.toString();
++    }
++    private static void dump(String dir, String kind, int command, int id, byte[] payload) {
++        if (!dumpFrames) return;
++        try {
++            android.util.Log.i(LOG_TAG, dir + " " + kind + " cmd=0x" + Integer.toHexString(command)
++                    + " id=" + id + " len=" + (payload == null ? 0 : payload.length) + " " + preview(payload));
++        } catch (Throwable ignored) {}
++    }
+     public record Message(int command,int id,byte[] payload) {}
+     public record Auxiliary(int command,int token,byte[] payload) {}
+     public static Auxiliary readAuxiliary(InputStream in)throws IOException {
+         ByteBuffer b=ByteBuffer.wrap(exact(in,8)).order(ByteOrder.LITTLE_ENDIAN);
+         int command=b.getShort()&65535,size=b.getShort()&65535,token=b.getInt();
+         if(size>8192)throw new IOException("台铃配套帧超出支持长度");
+-        return new Auxiliary(command,token,exact(in,size));
++        byte[] axPayload=exact(in,size);
++        dump("RX","AUX",command,token,axPayload);
++        return new Auxiliary(command,token,axPayload);
+     }
+     public static byte[] auxiliary(int command,int token,byte[] payload) {
+         int size=payload==null?0:payload.length;
+         if(size>8192)throw new IllegalArgumentException("配套帧过长");
++        dump("TX","AUX",command,token,payload);
+         ByteBuffer b=ByteBuffer.allocate(8+size).order(ByteOrder.LITTLE_ENDIAN).putShort((short)command).putShort((short)size).putInt(token);
+         if(size>0)b.put(payload);return b.array();
+     }
+@@ -30,6 +61,7 @@ public final class TailingProtocol {
+     }
+     static byte[] messageBytes(int command,int id,byte[] payload) {
+         byte[] body=payload==null?new byte[0]:payload;
++        dump("TX","CTRL",command,id,body);
+         int size=16+body.length;
+         return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).putInt(command).putInt(size)
+                 .putInt(command^size).putInt(id).put(body).array();
+@@ -42,7 +74,9 @@ public final class TailingProtocol {
+         int command=b.getInt(),size=b.getInt(),check=b.getInt(),reserved=b.getInt();
+         if(size<16||size>65536||check!=(command^size)||(!allowInstrumentTag&&reserved!=0))
+             throw new IOException("PXC 控制帧格式不匹配，命令 0x"+Integer.toHexString(command));
+-        return new Message(command,reserved,exact(in,size-16));
++        byte[] ctlPayload=exact(in,size-16);
++        dump("RX","CTRL",command,reserved,ctlPayload);
++        return new Message(command,reserved,ctlPayload);
+     }
+     public static byte[] exact(InputStream in,int size)throws IOException {
+         byte[] b=new byte[size];int offset=0;
