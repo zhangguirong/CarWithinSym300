@@ -6,7 +6,7 @@
 
 | 文件 | 用途 |
 |---|---|
-| `carwithin-husky.patch` | 150/300 档位与抓包适配补丁，SHA256 `b94e6141cb71472ca322b0f9a1c7466005cba1f068c512960353a659adbbef6e` |
+| `carwithin-husky.patch` | 150/300 档位与抓包适配补丁，SHA256 `69ba024604c75e3a560e76d2b98d2686d21b987565853b6d44adfc51c1759916` |
 | `.github/workflows/build-android.yml` | GitHub Actions 云端编 Android debug APK |
 | `.github/workflows/build-ios.yml` | 备用：GitHub Actions macOS runner 编未签名 IPA |
 | `codemagic.yaml` | Codemagic 云端编未签名 IPA（含 MFi 身份注入） |
