@@ -131,6 +131,773 @@ index 34e33b1..fb8501a 100644
              latest = nil
          }
      }
+diff --git a/App/DashboardUI.swift b/App/DashboardUI.swift
+new file mode 100644
+index 0000000..b462035
+--- /dev/null
++++ b/App/DashboardUI.swift
+@@ -0,0 +1,761 @@
++import UIKit
++
++/// Colours for the dashboard shell (deep navy glass in dark appearance, soft daylight blue-white
++/// in light appearance). The tokens mirror the reference dashboard design so both platforms stay
++/// visually consistent.
++enum DashboardPalette {
++    static let backgroundTop = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.055, green: 0.075, blue: 0.125, alpha: 1)
++            : UIColor(red: 0.91, green: 0.94, blue: 1.00, alpha: 1)
++    }
++    static let backgroundBottom = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.020, green: 0.025, blue: 0.045, alpha: 1)
++            : UIColor(red: 0.97, green: 0.98, blue: 1.00, alpha: 1)
++    }
++    static let glow = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.22, green: 0.38, blue: 0.85, alpha: 1)
++            : UIColor(red: 0.45, green: 0.62, blue: 1.00, alpha: 1)
++    }
++    static let cardTop = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.145, green: 0.165, blue: 0.205, alpha: 0.94)
++            : UIColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 0.96)
++    }
++    static let cardBottom = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.075, green: 0.085, blue: 0.110, alpha: 0.96)
++            : UIColor(red: 0.95, green: 0.97, blue: 1.00, alpha: 0.96)
++    }
++    static let cardBorder = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(white: 1.0, alpha: 0.10)
++            : UIColor(red: 0.20, green: 0.32, blue: 0.62, alpha: 0.12)
++    }
++    static let primaryText = UIColor { trait in
++        trait.userInterfaceStyle == .dark ? UIColor(white: 0.98, alpha: 1) : UIColor(red: 0.08, green: 0.11, blue: 0.20, alpha: 1)
++    }
++    static let secondaryText = UIColor { trait in
++        trait.userInterfaceStyle == .dark ? UIColor(white: 0.74, alpha: 1) : UIColor(red: 0.34, green: 0.40, blue: 0.54, alpha: 1)
++    }
++    static let tertiaryText = UIColor { trait in
++        trait.userInterfaceStyle == .dark ? UIColor(white: 0.55, alpha: 1) : UIColor(red: 0.48, green: 0.54, blue: 0.66, alpha: 1)
++    }
++    static let accent = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.62, green: 0.75, blue: 1.00, alpha: 1)
++            : UIColor(red: 0.22, green: 0.40, blue: 0.95, alpha: 1)
++    }
++    static let accentStrong = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.45, green: 0.62, blue: 1.00, alpha: 1)
++            : UIColor(red: 0.15, green: 0.32, blue: 0.88, alpha: 1)
++    }
++    static let greeting = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.83, green: 0.89, blue: 1.00, alpha: 1)
++            : UIColor(red: 0.16, green: 0.26, blue: 0.58, alpha: 1)
++    }
++    static let pillBackground = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(white: 1.0, alpha: 0.08)
++            : UIColor(red: 0.22, green: 0.36, blue: 0.72, alpha: 0.08)
++    }
++    static let statusGreen = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.44, green: 0.94, blue: 0.68, alpha: 1)
++            : UIColor(red: 0.10, green: 0.68, blue: 0.40, alpha: 1)
++    }
++    static let statusOrange = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 1.00, green: 0.72, blue: 0.40, alpha: 1)
++            : UIColor(red: 0.82, green: 0.42, blue: 0.08, alpha: 1)
++    }
++    static let tabSelectedBackground = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.32, green: 0.42, blue: 0.72, alpha: 0.72)
++            : UIColor(red: 0.20, green: 0.36, blue: 0.86, alpha: 0.14)
++    }
++    static let tabSelectedBorder = UIColor { trait in
++        trait.userInterfaceStyle == .dark
++            ? UIColor(red: 0.58, green: 0.70, blue: 1.00, alpha: 0.45)
++            : UIColor(red: 0.20, green: 0.36, blue: 0.86, alpha: 0.28)
++    }
++}
++
++final class DashboardBackgroundView: UIView {
++    private let baseLayer = CAGradientLayer()
++    private let topGlow = CAGradientLayer()
++    private let bottomGlow = CAGradientLayer()
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++        isUserInteractionEnabled = false
++        translatesAutoresizingMaskIntoConstraints = false
++        baseLayer.startPoint = CGPoint(x: 0.5, y: 0)
++        baseLayer.endPoint = CGPoint(x: 0.5, y: 1)
++        layer.addSublayer(baseLayer)
++
++        for glow in [topGlow, bottomGlow] {
++            glow.type = .radial
++            glow.startPoint = CGPoint(x: 0.5, y: 0.5)
++            glow.endPoint = CGPoint(x: 1.0, y: 1.0)
++            glow.locations = [0, 0.55, 1]
++            layer.addSublayer(glow)
++        }
++        updateColors()
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        baseLayer.frame = bounds
++        topGlow.frame = CGRect(x: -bounds.width * 0.25, y: -bounds.height * 0.16,
++                               width: bounds.width * 1.5, height: bounds.height * 0.62)
++        bottomGlow.frame = CGRect(x: bounds.width * 0.15, y: bounds.height * 0.52,
++                                  width: bounds.width * 1.15, height: bounds.height * 0.56)
++        CATransaction.commit()
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        updateColors()
++        setNeedsLayout()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        updateColors()
++    }
++
++    private func updateColors() {
++        baseLayer.colors = [DashboardPalette.backgroundTop.resolvedColor(with: traitCollection).cgColor,
++                            DashboardPalette.backgroundBottom.resolvedColor(with: traitCollection).cgColor]
++        let glow = DashboardPalette.glow.resolvedColor(with: traitCollection)
++        topGlow.colors = [glow.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.34 : 0.20).cgColor,
++                          glow.withAlphaComponent(0.05).cgColor,
++                          UIColor.clear.cgColor]
++        bottomGlow.colors = [glow.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.16 : 0.10).cgColor,
++                             glow.withAlphaComponent(0.03).cgColor,
++                             UIColor.clear.cgColor]
++    }
++}
++
++final class GlassCardView: UIView {
++    private let gradientLayer = CAGradientLayer()
++    private let borderLayer = CAShapeLayer()
++    private let corner: CGFloat
++
++    init(cornerRadius: CGFloat = 28) {
++        self.corner = cornerRadius
++        super.init(frame: .zero)
++        translatesAutoresizingMaskIntoConstraints = false
++        layer.cornerRadius = cornerRadius
++        layer.cornerCurve = .continuous
++        layer.masksToBounds = true
++        gradientLayer.startPoint = CGPoint(x: 0.05, y: 0)
++        gradientLayer.endPoint = CGPoint(x: 0.95, y: 1)
++        layer.addSublayer(gradientLayer)
++        borderLayer.fillColor = UIColor.clear.cgColor
++        borderLayer.lineWidth = 1
++        layer.addSublayer(borderLayer)
++        updateColors()
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        gradientLayer.frame = bounds
++        borderLayer.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: corner).cgPath
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        updateColors()
++        setNeedsLayout()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        updateColors()
++    }
++
++    private func updateColors() {
++        let trait = traitCollection
++        gradientLayer.colors = [DashboardPalette.cardTop.resolvedColor(with: trait).cgColor,
++                                DashboardPalette.cardBottom.resolvedColor(with: trait).cgColor]
++        borderLayer.strokeColor = DashboardPalette.cardBorder.resolvedColor(with: trait).cgColor
++    }
++}
++
++/// A capsule action button with the gradient used by the quick-connect card.
++final class PrimaryPillButton: UIButton {
++    private let gradientLayer = CAGradientLayer()
++    private let iconView = UIImageView()
++    private let actionLabel = UILabel()
++    private var symbolName = "bolt.fill"
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++        setup()
++    }
++
++    required init?(coder: NSCoder) {
++        super.init(coder: coder)
++        setup()
++    }
++
++    private func setup() {
++        translatesAutoresizingMaskIntoConstraints = false
++        layer.cornerRadius = 30
++        layer.cornerCurve = .continuous
++        layer.masksToBounds = true
++        gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
++        gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
++        layer.insertSublayer(gradientLayer, at: 0)
++
++        iconView.contentMode = .scaleAspectFit
++        iconView.tintColor = DashboardPalette.accent
++        iconView.translatesAutoresizingMaskIntoConstraints = false
++        actionLabel.font = .systemFont(ofSize: 17, weight: .bold)
++        actionLabel.adjustsFontSizeToFitWidth = true
++        actionLabel.minimumScaleFactor = 0.72
++        actionLabel.numberOfLines = 1
++        actionLabel.lineBreakMode = .byTruncatingTail
++        actionLabel.textAlignment = .center
++        actionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        actionLabel.translatesAutoresizingMaskIntoConstraints = false
++        iconView.setContentHuggingPriority(.required, for: .horizontal)
++        iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
++
++        let stack = UIStackView(arrangedSubviews: [iconView, actionLabel])
++        stack.axis = .horizontal
++        stack.alignment = .center
++        stack.spacing = 10
++        stack.isUserInteractionEnabled = false
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        addSubview(stack)
++        NSLayoutConstraint.activate([
++            heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
++            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
++            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
++            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 18),
++            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -18),
++            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -36),
++            iconView.widthAnchor.constraint(equalToConstant: 22),
++            iconView.heightAnchor.constraint(equalToConstant: 22)
++        ])
++        titleLabel?.isHidden = true
++        accessibilityTraits = .button
++        setSymbol(symbolName)
++        updateColors()
++    }
++
++    override var isEnabled: Bool {
++        didSet { alpha = isEnabled ? (isHighlighted ? 0.82 : 1) : 0.45 }
++    }
++
++    override var isHighlighted: Bool {
++        didSet { alpha = isEnabled ? (isHighlighted ? 0.82 : 1) : 0.45 }
++    }
++
++    override func setTitle(_ title: String?, for state: UIControl.State) {
++        actionLabel.text = title
++        accessibilityLabel = title
++    }
++
++    func setSymbol(_ name: String) {
++        symbolName = name
++        iconView.image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold))
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        gradientLayer.frame = bounds
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        updateColors()
++        setNeedsLayout()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        updateColors()
++    }
++
++    private func updateColors() {
++        let trait = traitCollection
++        let dark = trait.userInterfaceStyle == .dark
++        if dark {
++            gradientLayer.colors = [UIColor(red: 0.94, green: 0.97, blue: 1.00, alpha: 1).cgColor,
++                                    UIColor(red: 0.66, green: 0.77, blue: 1.00, alpha: 1).cgColor]
++            actionLabel.textColor = UIColor(red: 0.05, green: 0.09, blue: 0.22, alpha: 1)
++            iconView.tintColor = UIColor(red: 0.05, green: 0.09, blue: 0.22, alpha: 1)
++        } else {
++            gradientLayer.colors = [UIColor(red: 0.20, green: 0.42, blue: 0.98, alpha: 1).cgColor,
++                                    UIColor(red: 0.42, green: 0.50, blue: 0.98, alpha: 1).cgColor]
++            actionLabel.textColor = .white
++            iconView.tintColor = .white
++        }
++    }
++}
++
++final class DashboardTabBar: UIView {
++    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
++    private let itemStack = UIStackView()
++    private var itemViews: [DashboardTabItem] = []
++    var onSelect: ((Int) -> Void)?
++    var selectedIndex = 0 {
++        didSet { updateSelection() }
++    }
++
++    init(items: [(title: String, symbol: String)]) {
++        super.init(frame: .zero)
++        translatesAutoresizingMaskIntoConstraints = false
++        layer.cornerRadius = 35
++        layer.cornerCurve = .continuous
++        layer.masksToBounds = true
++        layer.borderWidth = 1
++        layer.borderColor = DashboardPalette.cardBorder.resolvedColor(with: traitCollection).cgColor
++
++        blurView.translatesAutoresizingMaskIntoConstraints = false
++        blurView.isUserInteractionEnabled = false
++        addSubview(blurView)
++        NSLayoutConstraint.activate([
++            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
++            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
++            blurView.topAnchor.constraint(equalTo: topAnchor),
++            blurView.bottomAnchor.constraint(equalTo: bottomAnchor)
++        ])
++
++        itemStack.axis = .horizontal
++        itemStack.distribution = .fillEqually
++        itemStack.alignment = .fill
++        itemStack.spacing = 4
++        itemStack.translatesAutoresizingMaskIntoConstraints = false
++        addSubview(itemStack)
++        NSLayoutConstraint.activate([
++            heightAnchor.constraint(equalToConstant: 70),
++            itemStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
++            itemStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
++            itemStack.topAnchor.constraint(equalTo: topAnchor, constant: 5),
++            itemStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5)
++        ])
++
++        for (index, item) in items.enumerated() {
++            let view = DashboardTabItem(title: item.title, symbol: item.symbol)
++            view.addAction(UIAction { [weak self] _ in
++                self?.onSelect?(index)
++            }, for: .touchUpInside)
++            itemViews.append(view)
++            itemStack.addArrangedSubview(view)
++        }
++        updateSelection()
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        layer.borderColor = DashboardPalette.cardBorder.resolvedColor(with: traitCollection).cgColor
++        updateSelection()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        layer.borderColor = DashboardPalette.cardBorder.resolvedColor(with: traitCollection).cgColor
++    }
++
++    private func updateSelection() {
++        for (index, view) in itemViews.enumerated() {
++            view.isSelected = index == selectedIndex
++        }
++    }
++}
++
++private final class DashboardTabItem: UIControl {
++    private let iconView = UIImageView()
++    private let titleLabel = UILabel()
++    private let pill = UIView()
++
++    init(title: String, symbol: String) {
++        super.init(frame: .zero)
++        translatesAutoresizingMaskIntoConstraints = false
++        pill.translatesAutoresizingMaskIntoConstraints = false
++        pill.isUserInteractionEnabled = false
++        pill.layer.cornerRadius = 21
++        pill.layer.cornerCurve = .continuous
++        pill.layer.borderWidth = 1
++        addSubview(pill)
++
++        iconView.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))
++        iconView.contentMode = .scaleAspectFit
++        iconView.translatesAutoresizingMaskIntoConstraints = false
++        titleLabel.text = title
++        titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
++        titleLabel.textAlignment = .center
++        titleLabel.numberOfLines = 1
++        titleLabel.lineBreakMode = .byTruncatingTail
++        titleLabel.adjustsFontSizeToFitWidth = true
++        titleLabel.minimumScaleFactor = 0.75
++        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        titleLabel.translatesAutoresizingMaskIntoConstraints = false
++
++        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel])
++        stack.axis = .vertical
++        stack.alignment = .center
++        stack.spacing = 4
++        stack.isUserInteractionEnabled = false
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        addSubview(stack)
++        NSLayoutConstraint.activate([
++            pill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
++            pill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
++            pill.topAnchor.constraint(equalTo: topAnchor),
++            pill.bottomAnchor.constraint(equalTo: bottomAnchor),
++            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
++            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
++            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
++            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
++            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -8),
++            iconView.widthAnchor.constraint(equalToConstant: 24),
++            iconView.heightAnchor.constraint(equalToConstant: 24)
++        ])
++        accessibilityLabel = title
++        accessibilityTraits = .button
++        updateAppearance()
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    override var isSelected: Bool {
++        didSet { updateAppearance() }
++    }
++
++    override var isHighlighted: Bool {
++        didSet { alpha = isHighlighted ? 0.75 : 1 }
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        updateAppearance()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        updateAppearance()
++    }
++
++    private func updateAppearance() {
++        let trait = traitCollection
++        if isSelected {
++            pill.backgroundColor = DashboardPalette.tabSelectedBackground.resolvedColor(with: trait)
++            pill.layer.borderColor = DashboardPalette.tabSelectedBorder.resolvedColor(with: trait).cgColor
++            iconView.tintColor = DashboardPalette.accent.resolvedColor(with: trait)
++            titleLabel.textColor = DashboardPalette.primaryText.resolvedColor(with: trait)
++            accessibilityTraits.insert(.selected)
++        } else {
++            pill.backgroundColor = .clear
++            pill.layer.borderColor = UIColor.clear.cgColor
++            iconView.tintColor = DashboardPalette.secondaryText.resolvedColor(with: trait)
++            titleLabel.textColor = DashboardPalette.secondaryText.resolvedColor(with: trait)
++            accessibilityTraits.remove(.selected)
++        }
++    }
++}
++
++/// Live status label that notifies the dashboard whenever existing business logic assigns a
++/// new status string, so the status dot and action button stay in sync.
++final class DashboardStatusLabel: UILabel {
++    var onTextChange: ((String?) -> Void)?
++    override var text: String? {
++        didSet {
++            guard text != oldValue else { return }
++            onTextChange?(text)
++        }
++    }
++}
++
++/// Vehicle hero artwork: shows the user's chosen photo when available.
++final class VehicleArtView: UIView {
++    private let imageView = UIImageView()
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++        translatesAutoresizingMaskIntoConstraints = false
++        backgroundColor = .clear
++        isOpaque = false
++        contentMode = .redraw
++        imageView.contentMode = .scaleAspectFit
++        imageView.translatesAutoresizingMaskIntoConstraints = false
++        imageView.isHidden = true
++        addSubview(imageView)
++        NSLayoutConstraint.activate([
++            imageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
++            imageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
++            imageView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
++            imageView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
++        ])
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    func setImage(_ image: UIImage?) {
++        imageView.image = image
++        imageView.isHidden = image == nil
++    }
++}
++
++/// A left-aligned Wi-Fi preset row with a checkmark, title and detail line.
++final class DashboardPresetRow: UIControl {
++    private let checkView = UIImageView()
++    private let titleLabel = UILabel()
++    private let subtitleLabel = UILabel()
++    private let isChosen: Bool
++
++    init(title: String, subtitle: String, selected: Bool) {
++        self.isChosen = selected
++        super.init(frame: .zero)
++        translatesAutoresizingMaskIntoConstraints = false
++        clipsToBounds = true
++        layer.cornerRadius = 14
++        layer.cornerCurve = .continuous
++        backgroundColor = selected ? DashboardPalette.pillBackground : .clear
++
++        checkView.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle",
++                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium))
++        checkView.contentMode = .scaleAspectFit
++        checkView.translatesAutoresizingMaskIntoConstraints = false
++        titleLabel.text = title
++        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
++        titleLabel.textAlignment = .left
++        titleLabel.numberOfLines = 1
++        titleLabel.lineBreakMode = .byTruncatingTail
++        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        titleLabel.translatesAutoresizingMaskIntoConstraints = false
++        subtitleLabel.text = subtitle
++        subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
++        subtitleLabel.textAlignment = .left
++        subtitleLabel.numberOfLines = 2
++        subtitleLabel.lineBreakMode = .byTruncatingTail
++        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        subtitleLabel.textColor = DashboardPalette.secondaryText
++        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
++
++        let textStack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
++        textStack.axis = .vertical
++        textStack.alignment = .fill
++        textStack.spacing = 2
++        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        textStack.isUserInteractionEnabled = false
++        textStack.translatesAutoresizingMaskIntoConstraints = false
++
++        let stack = UIStackView(arrangedSubviews: [checkView, textStack])
++        stack.axis = .horizontal
++        stack.alignment = .center
++        stack.spacing = 12
++        stack.isUserInteractionEnabled = false
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        addSubview(stack)
++        NSLayoutConstraint.activate([
++            heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
++            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
++            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
++            stack.topAnchor.constraint(equalTo: topAnchor, constant: 7),
++            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
++            checkView.widthAnchor.constraint(equalToConstant: 22),
++            checkView.heightAnchor.constraint(equalToConstant: 22)
++        ])
++        isAccessibilityElement = true
++        accessibilityLabel = "\(title)，\(subtitle)"
++        accessibilityTraits = .button
++        if selected { accessibilityTraits.insert(.selected) }
++        refreshColors()
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    override var isHighlighted: Bool {
++        didSet { alpha = isHighlighted ? 0.65 : 1 }
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        refreshColors()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        refreshColors()
++    }
++
++    private func refreshColors() {
++        checkView.tintColor = isChosen ? DashboardPalette.accent : DashboardPalette.secondaryText
++        titleLabel.textColor = isChosen ? DashboardPalette.accent : DashboardPalette.primaryText
++        subtitleLabel.textColor = DashboardPalette.secondaryText
++        backgroundColor = isChosen ? DashboardPalette.pillBackground : .clear
++    }
++}
++
++/// A tappable summary row inside a dashboard card (title + current value + chevron).
++final class DashboardInfoRow: UIControl {
++    let valueLabel = UILabel()
++    private let titleLabel = UILabel()
++    private let iconView = UIImageView()
++    private let chevron = UIImageView(image: UIImage(systemName: "chevron.right",
++        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
++
++    init(title: String, symbol: String) {
++        super.init(frame: .zero)
++        translatesAutoresizingMaskIntoConstraints = false
++        iconView.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
++        iconView.contentMode = .scaleAspectFit
++        iconView.tintColor = DashboardPalette.accent
++        iconView.translatesAutoresizingMaskIntoConstraints = false
++        titleLabel.text = title
++        titleLabel.font = .systemFont(ofSize: 15, weight: .medium)
++        titleLabel.textColor = DashboardPalette.secondaryText
++        titleLabel.numberOfLines = 1
++        titleLabel.lineBreakMode = .byTruncatingTail
++        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
++        titleLabel.translatesAutoresizingMaskIntoConstraints = false
++        valueLabel.font = .systemFont(ofSize: 15, weight: .semibold)
++        valueLabel.textColor = DashboardPalette.primaryText
++        valueLabel.textAlignment = .right
++        valueLabel.numberOfLines = 2
++        valueLabel.lineBreakMode = .byTruncatingTail
++        valueLabel.adjustsFontSizeToFitWidth = true
++        valueLabel.minimumScaleFactor = 0.75
++        valueLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
++        valueLabel.translatesAutoresizingMaskIntoConstraints = false
++        chevron.contentMode = .scaleAspectFit
++        chevron.tintColor = DashboardPalette.tertiaryText
++        chevron.translatesAutoresizingMaskIntoConstraints = false
++
++        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel, valueLabel, chevron])
++        stack.axis = .horizontal
++        stack.alignment = .center
++        stack.spacing = 10
++        stack.isUserInteractionEnabled = false
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        addSubview(stack)
++        NSLayoutConstraint.activate([
++            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
++            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
++            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
++            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
++            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
++            iconView.widthAnchor.constraint(equalToConstant: 20),
++            iconView.heightAnchor.constraint(equalToConstant: 20),
++            chevron.widthAnchor.constraint(equalToConstant: 10)
++        ])
++        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
++        valueLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
++        accessibilityTraits = .button
++        isAccessibilityElement = true
++    }
++
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        let parts = [titleLabel.text, valueLabel.text].compactMap { $0 }.filter { !$0.isEmpty }
++        accessibilityLabel = parts.joined(separator: "，")
++    }
++
++    override var isHighlighted: Bool {
++        didSet { alpha = isHighlighted ? 0.65 : 1 }
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        refreshColors()
++    }
++
++    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        refreshColors()
++    }
++
++    private func refreshColors() {
++        titleLabel.textColor = DashboardPalette.secondaryText
++        valueLabel.textColor = DashboardPalette.primaryText
++        iconView.tintColor = DashboardPalette.accent
++        chevron.tintColor = DashboardPalette.tertiaryText
++    }
++}
++
++// MARK: - Home vehicle profile (presentation only)
++
++/// User-editable display information for the dashboard vehicle card. It is purely presentation
++/// data; the actual CarPlay / instrument protocol settings are untouched.
++struct DashboardVehicleProfile: Equatable {
++    var brand: String
++    var model: String
++    var color: String
++    var year: String
++}
++
++enum DashboardVehicleStore {
++    private static let brandKey = "dashboardVehicleBrand"
++    private static let modelKey = "dashboardVehicleModel"
++    private static let colorKey = "dashboardVehicleColor"
++    private static let yearKey = "dashboardVehicleYear"
++    private static let imageKey = "dashboardVehicleImagePNG"
++
++    static func profile(defaults: DashboardVehicleProfile) -> DashboardVehicleProfile {
++        let store = UserDefaults.standard
++        return DashboardVehicleProfile(
++            brand: store.string(forKey: brandKey) ?? defaults.brand,
++            model: store.string(forKey: modelKey) ?? defaults.model,
++            color: store.string(forKey: colorKey) ?? defaults.color,
++            year: store.string(forKey: yearKey) ?? defaults.year
++        )
++    }
++
++    static func save(_ profile: DashboardVehicleProfile) {
++        let store = UserDefaults.standard
++        store.set(profile.brand, forKey: brandKey)
++        store.set(profile.model, forKey: modelKey)
++        store.set(profile.color, forKey: colorKey)
++        store.set(profile.year, forKey: yearKey)
++    }
++
++    static func reset() {
++        let store = UserDefaults.standard
++        [brandKey, modelKey, colorKey, yearKey].forEach { store.removeObject(forKey: $0) }
++    }
++
++    static var customImage: UIImage? {
++        guard let data = UserDefaults.standard.data(forKey: imageKey) else { return nil }
++        return UIImage(data: data)
++    }
++
++    static func saveCustomImage(_ image: UIImage?) {
++        let store = UserDefaults.standard
++        guard let image else {
++            store.removeObject(forKey: imageKey)
++            return
++        }
++        let maxSide: CGFloat = 1000
++        let scale = min(1, maxSide / max(image.size.width, image.size.height))
++        let target = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = 1
++        format.opaque = false
++        let png = UIGraphicsImageRenderer(size: target, format: format).pngData { _ in
++            image.draw(in: CGRect(origin: .zero, size: target))
++        }
++        store.set(png, forKey: imageKey)
++    }
++
++    static var heroImage: UIImage? { customImage }
++}
 diff --git a/App/MotorcycleProfile.swift b/App/MotorcycleProfile.swift
 index 5b90d64..a771d36 100644
 --- a/App/MotorcycleProfile.swift
@@ -300,10 +1067,82 @@ index 177efc4..007abc2 100644
          if variant == .zontes150D {
              condition.lock()
 diff --git a/App/ReceiverViewController.swift b/App/ReceiverViewController.swift
-index 1481ca5..2229544 100644
+index 1481ca5..52b5f5e 100644
 --- a/App/ReceiverViewController.swift
 +++ b/App/ReceiverViewController.swift
-@@ -389,10 +389,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+@@ -350,14 +350,69 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+     private let browserCopyButton = UIButton(type: .system)
+     private let bluetoothSetupSwitch = UISwitch()
+     private var needsNetworkDetails: Bool { modeControl.selectedSegmentIndex != 0 || bluetoothSetupSwitch.isOn }
+-    private let startButton = UIButton(type: .system)
++    private let startButton = PrimaryPillButton(frame: .zero)
+     private let heading = UILabel()
+     private let explanation = UILabel()
+-    private let statusLabel = UILabel()
++    private let statusLabel = DashboardStatusLabel()
+     private let startupHint = UILabel()
+     private var startupHintTask: DispatchWorkItem?
+     private var startupHintGeneration = UUID()
+     private let connectionHelp = UILabel()
++
++    // MARK: Dashboard shell (3-tab UI)
++    private let dashboardBackground = DashboardBackgroundView()
++    private let homeScroll = UIScrollView()
++    private let homeStack = UIStackView()
++    private let wifiScroll = UIScrollView()
++    private let wifiStack = UIStackView()
++    private let settingsContainer = UIView()
++    private lazy var dashboardTabBar = DashboardTabBar(items: [
++        (title: CWL("显示设置"), symbol: "rectangle.on.rectangle"),
++        (title: CWL("WiFi 设置"), symbol: "wifi"),
++        (title: CWL("设置"), symbol: "gearshape")
++    ])
++    private var selectedTabIndex = 0
++    private let headerWordmarkLabel = UILabel()
++    private let headerDateLabel = UILabel()
++    private let greetingLabel = UILabel()
++    private let quickTitleLabel = UILabel()
++    private let quickSubtitleLabel = UILabel()
++    private let vehicleColorLabel = UILabel()
++    private let fpsBadgeLabel = UILabel()
++    private let vehicleBrandLabel = UILabel()
++    private let vehicleModelLabel = UILabel()
++    private let vehicleYearLabel = UILabel()
++    private let cardStatusLabel = UILabel()
++    private let statusDot = UIView()
++    private let wifiStatusValueLabel = UILabel()
++    private let instrumentStatusValueLabel = UILabel()
++    private let playbackStatusValueLabel = UILabel()
++    private let vehicleArtView = VehicleArtView(frame: .zero)
++    private var displaySizeRow: DashboardInfoRow?
++    private var displayIconRow: DashboardInfoRow?
++    private var displayOutputRow: DashboardInfoRow?
++    private var displayVehicleRow: DashboardInfoRow?
++    private let wifiCurrentSSIDLabel = UILabel()
++    private let wifiCurrentDetailLabel = UILabel()
++    private let wifiReadButton = UIButton(type: .system)
++    private let wifiEditButton = UIButton(type: .system)
++    private let wifiAddButton = UIButton(type: .system)
++    private let wifiManageButton = UIButton(type: .system)
++    private let wifiPresetsStack = UIStackView()
++    private let wifiEmptyLabel = UILabel()
++    private let legacyCardsStack = UIStackView()
++    private var dashboardRefreshTimer: Timer?
++    private var dashboardClockTimer: Timer?
++    private var dashboardReady = false
++    private var pendingScrollToVideo = false
++    private var importingVehicleHeroImage = false
++    private static let headerDateFormatter: DateFormatter = {
++        let formatter = DateFormatter()
++        formatter.locale = Locale(identifier: "zh_CN")
++        formatter.dateFormat = "M月d日 · EEE"
++        return formatter
++    }()
++
+     private let logView = UITextView()
+     private let debugModeSwitch = UISwitch()
+     private let videoSurface = H264Surface()
+@@ -389,10 +444,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
          case nwt150Pro2025 = 63
          case cfmoto450MT = 64, cfmoto450NK = 65, cfmoto675NK = 66, cfmoto800NKAdvanced = 67
          case wuyangNWF150 = 68, storr500 = 69, vogeDS625X = 70
@@ -316,7 +1155,7 @@ index 1481ca5..2229544 100644
          var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
          var isZXMoto: Bool { self == .zxmoto25 || self == .zxmoto26 }
          var zxmotoPresetAddress: String? {
-@@ -502,6 +503,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+@@ -502,6 +558,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
              case .kove450RR: return .kove450RR
              case .kove450RRHighPerf: return .kove450RRHighPerf
              case .ufr150vvl: return .ufr150vvl
@@ -325,7 +1164,1151 @@ index 1481ca5..2229544 100644
              default: return nil
              }
          }
-@@ -3155,6 +3158,7 @@ extension ReceiverViewController {
+@@ -781,6 +839,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         if clearPhase { refreshProjectionActivity() }
+     }
+ 
++    override func viewWillAppear(_ animated: Bool) {
++        super.viewWillAppear(animated)
++        navigationController?.setNavigationBarHidden(true, animated: false)
++        refreshHomeUI()
++    }
++
+     override func viewDidAppear(_ animated: Bool) {
+         super.viewDidAppear(animated)
+         if !running { modeChanged() }
+@@ -828,17 +892,23 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         super.viewDidLoad()
+         title = "CarWithin"
+         navigationItem.largeTitleDisplayMode = .never
+-        view.backgroundColor = .systemGroupedBackground
+-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "gearshape.fill"), style: .plain, target: self, action: #selector(toggleSettings))
+-        navigationItem.rightBarButtonItem?.accessibilityLabel = CWL("设置")
++        view.backgroundColor = DashboardPalette.backgroundBottom
++        // The dashboard shell owns the navigation: settings live in the third tab.
++        navigationItem.rightBarButtonItem = nil
+         locationManager.delegate = self
+         heading.font = .systemFont(ofSize: 32, weight: .bold)
+         heading.numberOfLines = 0
+ 
+         explanation.font = .preferredFont(forTextStyle: .body); explanation.textColor = .secondaryLabel; explanation.numberOfLines = 0
+         [heading, explanation, statusLabel, connectionHelp, networkSummary].forEach { $0.adjustsFontForContentSizeCategory = true; $0.lineBreakMode = .byWordWrapping }
+-        statusLabel.font = .preferredFont(forTextStyle: .headline); statusLabel.numberOfLines = 0
+-        statusLabel.textColor = .systemBlue
++        // Dashboard shell: `statusLabel` stays off-screen as the source of truth for the card status.
++        statusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
++        statusLabel.numberOfLines = 0
++        statusLabel.textColor = DashboardPalette.primaryText
++        statusLabel.isHidden = true
++        statusLabel.onTextChange = { [weak self] _ in
++            DispatchQueue.main.async { self?.scheduleHomeRefresh() }
++        }
+         let savedName = UserDefaults.standard.string(forKey: "receiverName")
+         // Earlier default names follow the rename; a name the user typed is kept.
+         let legacyDefaults: Set<String> = ["TDS Car Kit", "CarPlays"]
+@@ -862,50 +932,27 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         connectionHelp.font = .preferredFont(forTextStyle: .body)
+         connectionHelp.textColor = .secondaryLabel; connectionHelp.numberOfLines = 0
+         receiverPicker.configuration = .bordered(); receiverPicker.showsMenuAsPrimaryAction = true
+-        let heroIcon = UIImageView(image: UIImage(systemName: "car.side.fill"))
+-        heroIcon.tintColor = .systemBlue
+-        heroIcon.contentMode = .scaleAspectFit
+-        heroIcon.widthAnchor.constraint(equalToConstant: 48).isActive = true
+-        heroIcon.heightAnchor.constraint(equalToConstant: 48).isActive = true
+-        let titleStack = UIStackView(arrangedSubviews: [heroIcon, heading])
+-        titleStack.axis = .horizontal; titleStack.alignment = .center; titleStack.spacing = 14
+-        let statusIcon = UIImageView(image: UIImage(systemName: "circle.fill"))
+-        statusIcon.tintColor = .systemBlue
+-        statusIcon.contentMode = .scaleAspectFit
+-        statusIcon.widthAnchor.constraint(equalToConstant: 9).isActive = true
+-        statusIcon.heightAnchor.constraint(equalToConstant: 9).isActive = true
+-        let statusRow = UIStackView(arrangedSubviews: [statusIcon, statusLabel])
+-        statusRow.axis = .horizontal; statusRow.alignment = .center; statusRow.spacing = 8
+-        statusRow.isLayoutMarginsRelativeArrangement = true
+-        statusRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+-        statusRow.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.1)
+-        statusRow.layer.cornerRadius = 12; statusRow.layer.cornerCurve = .continuous
+         startupHint.font = .preferredFont(forTextStyle: .footnote)
+         startupHint.textColor = .secondaryLabel
+         startupHint.numberOfLines = 0
+         startupHint.adjustsFontForContentSizeCategory = true
+         startupHint.isHidden = true
+-        let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
+-        heroStack.axis = .vertical; heroStack.spacing = 14
+-        heroStack.isLayoutMarginsRelativeArrangement = true
+-        heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 22, leading: 20, bottom: 22, trailing: 20)
+-        heroStack.backgroundColor = .secondarySystemGroupedBackground
+-        heroStack.layer.cornerRadius = 24; heroStack.layer.cornerCurve = .continuous
+-        let stack = UIStackView(arrangedSubviews: [heroStack])
++        // The connection cards are still built (their status callbacks keep driving the
++        // receiver) but stay off-screen; the dashboard shell shows the compact summary instead.
++        let stack = legacyCardsStack
+         configureSettingsControls()
+         if #available(iOS 17.0, *) {
+-            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in self.applyAppearance() }
++            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
++                self.applyAppearance()
++                self.refreshDashboardAppearance()
++            }
+         }
+         applyAppearance()
+         refreshVideoOutputSummary()
+ 
+-        startButton.configuration = .filled(); startButton.setTitle(CWL("启动本机 CarPlay"), for: .normal)
++        startButton.setTitle(CWL("启动本机 CarPlay"), for: .normal)
++        startButton.setSymbol("bolt.fill")
+         startButton.addTarget(self, action: #selector(toggleReceiver), for: .touchUpInside)
+-        startButton.configuration?.cornerStyle = .large
+-        startButton.configuration?.image = UIImage(systemName: "play.fill")
+-        startButton.configuration?.imagePadding = 8
+-        startButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 24, bottom: 18, trailing: 24)
+-        heroStack.addArrangedSubview(startButton)
+ 
+         let browserIcon = UIImageView(image: UIImage(systemName: "globe"))
+         browserIcon.tintColor = .systemGreen; browserIcon.contentMode = .scaleAspectFit
+@@ -1089,7 +1136,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+ 
+         inlineVideoContainer.isHidden = true
+         inlineVideoContainer.clipsToBounds = true
+-        inlineVideoContainer.layer.cornerRadius = 20
++        inlineVideoContainer.layer.cornerRadius = 28
+         inlineVideoContainer.layer.cornerCurve = .continuous
+         videoSurface.translatesAutoresizingMaskIntoConstraints = false
+         restoreInlineVideoSurface()
+@@ -1097,7 +1144,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+                                                                     multiplier: displayAspectHeight)
+         videoHeight.priority = .defaultLow
+         videoHeight.isActive = true
+-        stack.addArrangedSubview(inlineVideoContainer)
+         videoActions.addArrangedSubview(fullscreenButton)
+         videoActions.addArrangedSubview(pictureInPictureButton)
+         videoActions.axis = .horizontal; videoActions.distribution = .fillEqually; videoActions.spacing = 10
+@@ -1112,36 +1158,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         videoActions.isHidden = true
+         fullscreenButton.isHidden = false; pictureInPictureButton.isHidden = false
+         videoActions.tag = 8801
+-        stack.addArrangedSubview(videoActions)
+         hondaMirrorButton.configuration = .bordered()
+         hondaMirrorButton.setTitle(CWL("恢复仪表投屏页"), for: .normal)
+         hondaMirrorButton.addTarget(self, action: #selector(restoreHondaMirror), for: .touchUpInside)
+         hondaMirrorButton.isHidden = true
+-        stack.addArrangedSubview(hondaMirrorButton)
+         Self.barControls.forEach { controlBar.addArrangedSubview(makeControlButton($0)) }
+         controlBar.axis = .horizontal; controlBar.distribution = .fillEqually; controlBar.spacing = 8
+         controlBar.isHidden = true
+-        stack.addArrangedSubview(controlBar)
+         logView.isEditable = false; logView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+         logView.backgroundColor = .secondarySystemBackground; logView.layer.cornerRadius = 12
+         logView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+         transportProbeButton.addTarget(self, action: #selector(testSameDeviceTransport), for: .touchUpInside)
+         stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false
+-        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+-        scroll.keyboardDismissMode = .interactive
+-        scroll.panGestureRecognizer.require(toFail: videoSurface.touchOwnershipGestureRecognizer)
+-        view.addSubview(scroll); scroll.addSubview(stack)
+-        let preferredWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+-        preferredWidth.priority = UILayoutPriority(999)
+-        NSLayoutConstraint.activate([
+-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+-            stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
+-            preferredWidth, stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+-            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 720)
+-        ])
++        buildDashboardUI()
+         receiver.onLog = { [weak self] in self?.log($0) }; bluetooth.onLog = { [weak self] in self?.log($0) }
+         receiver.onStartupMilestone = { [weak self] in self?.sameDevice.noteStartupMilestone($0) }
+         receiver.onControlVerified = { [weak self] in self?.sameDevice.didVerifyControl() }
+@@ -1207,6 +1236,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+                     self.log(CWL("视频已送入本机显示层"))
+                     if UIDevice.current.userInterfaceIdiom == .pad { self.showFullscreen() }
+                     self.updatePictureInPicturePolicy()
++                    if self.selectedTabIndex == 0 {
++                        DispatchQueue.main.async { [weak self] in self?.scrollToVideoPreview(animated: true) }
++                    } else {
++                        self.pendingScrollToVideo = true
++                    }
+                 }
+                 self.pictureInPicture.sourceMayBeReady()
+             } catch {
+@@ -1409,16 +1443,941 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+             self?.checkForVehiclePresetUpdates()
+         }
+     }
++    // MARK: - Dashboard shell (3-tab UI)
++
++    private func buildDashboardUI() {
++        view.backgroundColor = DashboardPalette.backgroundBottom
++        view.addSubview(dashboardBackground)
++        NSLayoutConstraint.activate([
++            dashboardBackground.leadingAnchor.constraint(equalTo: view.leadingAnchor),
++            dashboardBackground.trailingAnchor.constraint(equalTo: view.trailingAnchor),
++            dashboardBackground.topAnchor.constraint(equalTo: view.topAnchor),
++            dashboardBackground.bottomAnchor.constraint(equalTo: view.bottomAnchor)
++        ])
++
++        configureDashboardScroll(homeScroll, stack: homeStack)
++        configureDashboardScroll(wifiScroll, stack: wifiStack)
++        settingsContainer.translatesAutoresizingMaskIntoConstraints = false
++        settingsContainer.backgroundColor = .clear
++
++        [homeScroll, wifiScroll, settingsContainer].forEach { view.addSubview($0) }
++        NSLayoutConstraint.activate([
++            homeScroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
++            homeScroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
++            homeScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
++            homeScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
++            wifiScroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
++            wifiScroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
++            wifiScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
++            wifiScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
++            settingsContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
++            settingsContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
++            settingsContainer.topAnchor.constraint(equalTo: view.topAnchor),
++            settingsContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
++        ])
++
++        homeScroll.panGestureRecognizer.require(toFail: videoSurface.touchOwnershipGestureRecognizer)
++        homeStack.spacing = 16
++        [
++            makeHeaderView(),
++            makeVehicleCard(),
++            makeQuickConnectCard(),
++            inlineVideoContainer,
++            videoActions,
++            hondaMirrorButton,
++            controlBar,
++            makeDisplaySettingsCard()
++        ].forEach { homeStack.addArrangedSubview($0) }
++
++        wifiStack.spacing = 16
++        [
++            makeWifiHeaderView(),
++            makeWifiCurrentCard(),
++            makeWifiPresetsCard(),
++            makeWifiHelpCard()
++        ].forEach { wifiStack.addArrangedSubview($0) }
++
++        let root = rootSettingsPage()
++        let navigation = UINavigationController(rootViewController: root)
++        navigation.navigationBar.prefersLargeTitles = false
++        navigation.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 90, right: 0)
++        addChild(navigation)
++        navigation.view.translatesAutoresizingMaskIntoConstraints = false
++        settingsContainer.addSubview(navigation.view)
++        NSLayoutConstraint.activate([
++            navigation.view.leadingAnchor.constraint(equalTo: settingsContainer.leadingAnchor),
++            navigation.view.trailingAnchor.constraint(equalTo: settingsContainer.trailingAnchor),
++            navigation.view.topAnchor.constraint(equalTo: settingsContainer.topAnchor),
++            navigation.view.bottomAnchor.constraint(equalTo: settingsContainer.bottomAnchor)
++        ])
++        navigation.didMove(toParent: self)
++        settingsNavigation = navigation
++
++        dashboardTabBar.onSelect = { [weak self] index in self?.selectTab(index) }
++        view.addSubview(dashboardTabBar)
++        NSLayoutConstraint.activate([
++            dashboardTabBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
++            dashboardTabBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
++            dashboardTabBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
++        ])
++        dashboardReady = true
++        selectTab(0)
++        refreshHomeUI()
++        refreshWiFiTab()
++        updateBottomInsets()
++
++        let clock = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.refreshHeader() }
++        RunLoop.main.add(clock, forMode: .common)
++        dashboardClockTimer = clock
++    }
++
++    override func viewSafeAreaInsetsDidChange() {
++        super.viewSafeAreaInsetsDidChange()
++        updateBottomInsets()
++    }
++
++    private func updateBottomInsets() {
++        let inset = view.safeAreaInsets.bottom + 90
++        homeScroll.contentInset.bottom = inset
++        homeScroll.verticalScrollIndicatorInsets.bottom = inset
++        wifiScroll.contentInset.bottom = inset
++        wifiScroll.verticalScrollIndicatorInsets.bottom = inset
++    }
++
++    private func configureDashboardScroll(_ scroll: UIScrollView, stack: UIStackView) {
++        scroll.translatesAutoresizingMaskIntoConstraints = false
++        scroll.contentInsetAdjustmentBehavior = .never
++        scroll.showsVerticalScrollIndicator = false
++        scroll.showsHorizontalScrollIndicator = false
++        scroll.alwaysBounceVertical = true
++        scroll.alwaysBounceHorizontal = false
++        scroll.isDirectionalLockEnabled = true
++        scroll.keyboardDismissMode = .interactive
++        stack.axis = .vertical
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        scroll.addSubview(stack)
++        let preferredWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
++        preferredWidth.priority = UILayoutPriority(999)
++        let tabletWidth = stack.widthAnchor.constraint(equalToConstant: 560)
++        tabletWidth.priority = UILayoutPriority(998)
++        NSLayoutConstraint.activate([
++            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 14),
++            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
++            stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
++            preferredWidth,
++            tabletWidth,
++            stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
++            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 560)
++        ])
++    }
++
++    private func makeCardEyebrow(_ title: String) -> UIView {
++        let bar = UIView()
++        bar.translatesAutoresizingMaskIntoConstraints = false
++        bar.backgroundColor = DashboardPalette.accent
++        bar.layer.cornerRadius = 1.5
++        NSLayoutConstraint.activate([
++            bar.widthAnchor.constraint(equalToConstant: 3),
++            bar.heightAnchor.constraint(equalToConstant: 14)
++        ])
++        let label = UILabel()
++        label.text = title
++        label.font = .systemFont(ofSize: 13, weight: .semibold)
++        label.textColor = DashboardPalette.secondaryText
++        let row = UIStackView(arrangedSubviews: [bar, label])
++        row.axis = .horizontal
++        row.alignment = .center
++        row.spacing = 7
++        return row
++    }
++
++    private func makeHeaderView() -> UIView {
++        let wordmark = NSMutableAttributedString(string: "CarWithin", attributes: [
++            .font: UIFont.systemFont(ofSize: 25, weight: .heavy),
++            .foregroundColor: DashboardPalette.primaryText
++        ])
++        wordmark.append(NSAttributedString(string: ".", attributes: [
++            .font: UIFont.systemFont(ofSize: 25, weight: .heavy),
++            .foregroundColor: DashboardPalette.accent
++        ]))
++        headerWordmarkLabel.attributedText = wordmark
++        headerWordmarkLabel.numberOfLines = 1
++        headerWordmarkLabel.lineBreakMode = .byTruncatingTail
++        headerWordmarkLabel.adjustsFontSizeToFitWidth = true
++        headerWordmarkLabel.minimumScaleFactor = 0.7
++        headerWordmarkLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
++
++        headerDateLabel.font = .systemFont(ofSize: 12, weight: .medium)
++        headerDateLabel.textColor = DashboardPalette.secondaryText
++        headerDateLabel.textAlignment = .center
++        headerDateLabel.numberOfLines = 1
++        headerDateLabel.lineBreakMode = .byTruncatingTail
++        headerDateLabel.adjustsFontSizeToFitWidth = true
++        headerDateLabel.minimumScaleFactor = 0.75
++        headerDateLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
++        headerDateLabel.translatesAutoresizingMaskIntoConstraints = false
++        let datePill = UIView()
++        datePill.translatesAutoresizingMaskIntoConstraints = false
++        datePill.backgroundColor = DashboardPalette.pillBackground
++        datePill.layer.cornerRadius = 15
++        datePill.layer.cornerCurve = .continuous
++        datePill.addSubview(headerDateLabel)
++        NSLayoutConstraint.activate([
++            datePill.heightAnchor.constraint(equalToConstant: 30),
++            headerDateLabel.leadingAnchor.constraint(equalTo: datePill.leadingAnchor, constant: 12),
++            headerDateLabel.trailingAnchor.constraint(equalTo: datePill.trailingAnchor, constant: -12),
++            headerDateLabel.centerYAnchor.constraint(equalTo: datePill.centerYAnchor)
++        ])
++        let topRow = UIStackView(arrangedSubviews: [headerWordmarkLabel, UIView(), datePill])
++        topRow.axis = .horizontal
++        topRow.alignment = .center
++        topRow.spacing = 8
++
++        greetingLabel.font = .systemFont(ofSize: 33, weight: .heavy)
++        greetingLabel.textColor = DashboardPalette.greeting
++        greetingLabel.numberOfLines = 1
++        greetingLabel.lineBreakMode = .byTruncatingTail
++        greetingLabel.adjustsFontSizeToFitWidth = true
++        greetingLabel.minimumScaleFactor = 0.65
++
++        let stack = UIStackView(arrangedSubviews: [topRow, greetingLabel])
++        stack.axis = .vertical
++        stack.spacing = 12
++        stack.setCustomSpacing(18, after: topRow)
++        return stack
++    }
++
++    private func makeVehicleCard() -> UIView {
++        let card = GlassCardView(cornerRadius: 28)
++        let tap = UITapGestureRecognizer(target: self, action: #selector(openVehicleDisplaySettings))
++        card.addGestureRecognizer(tap)
++        card.isUserInteractionEnabled = true
++
++        vehicleColorLabel.font = .systemFont(ofSize: 13, weight: .medium)
++        vehicleColorLabel.textColor = DashboardPalette.secondaryText
++        vehicleColorLabel.numberOfLines = 1
++        vehicleColorLabel.adjustsFontSizeToFitWidth = true
++        vehicleColorLabel.minimumScaleFactor = 0.8
++
++        fpsBadgeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
++        fpsBadgeLabel.textColor = DashboardPalette.primaryText
++        fpsBadgeLabel.textAlignment = .center
++        fpsBadgeLabel.backgroundColor = DashboardPalette.pillBackground
++        fpsBadgeLabel.layer.cornerRadius = 15
++        fpsBadgeLabel.layer.masksToBounds = true
++        fpsBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
++        NSLayoutConstraint.activate([
++            fpsBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
++            fpsBadgeLabel.heightAnchor.constraint(equalToConstant: 30)
++        ])
++        let topRow = UIStackView(arrangedSubviews: [vehicleColorLabel, UIView(), fpsBadgeLabel])
++        topRow.axis = .horizontal
++        topRow.alignment = .center
++        topRow.spacing = 8
++        topRow.translatesAutoresizingMaskIntoConstraints = false
++
++        vehicleBrandLabel.font = .systemFont(ofSize: 16, weight: .semibold)
++        vehicleBrandLabel.textColor = DashboardPalette.secondaryText
++        vehicleBrandLabel.numberOfLines = 1
++        vehicleBrandLabel.lineBreakMode = .byTruncatingTail
++        vehicleBrandLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
++        vehicleBrandLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
++        vehicleModelLabel.font = .systemFont(ofSize: 32, weight: .heavy)
++        vehicleModelLabel.textColor = DashboardPalette.primaryText
++        vehicleModelLabel.numberOfLines = 1
++        vehicleModelLabel.lineBreakMode = .byTruncatingTail
++        vehicleModelLabel.adjustsFontSizeToFitWidth = true
++        vehicleModelLabel.minimumScaleFactor = 0.45
++        vehicleModelLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        vehicleModelLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
++        vehicleYearLabel.font = .systemFont(ofSize: 15, weight: .semibold)
++        vehicleYearLabel.textColor = DashboardPalette.tertiaryText
++        vehicleYearLabel.numberOfLines = 1
++        vehicleYearLabel.lineBreakMode = .byTruncatingTail
++        vehicleYearLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
++        vehicleYearLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
++        let modelRow = UIStackView(arrangedSubviews: [vehicleBrandLabel, vehicleModelLabel, vehicleYearLabel])
++        modelRow.axis = .horizontal
++        modelRow.alignment = .lastBaseline
++        modelRow.spacing = 6
++        modelRow.translatesAutoresizingMaskIntoConstraints = false
++
++        vehicleArtView.translatesAutoresizingMaskIntoConstraints = false
++        let statusBlock = makeVehicleStatusStack()
++        statusBlock.translatesAutoresizingMaskIntoConstraints = false
++        card.addSubview(topRow)
++        card.addSubview(modelRow)
++        card.addSubview(statusBlock)
++        card.addSubview(vehicleArtView)
++        let modelTrailing = modelRow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16)
++        let statusWidth = statusBlock.widthAnchor.constraint(equalToConstant: 130)
++        statusWidth.priority = UILayoutPriority(750)
++        let artWidth = vehicleArtView.widthAnchor.constraint(equalTo: card.widthAnchor, multiplier: 0.52)
++        artWidth.priority = UILayoutPriority(749)
++        NSLayoutConstraint.activate([
++            card.heightAnchor.constraint(equalToConstant: 250),
++            topRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            topRow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
++            topRow.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
++            modelRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            modelTrailing,
++            modelRow.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 10),
++            statusBlock.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            statusBlock.trailingAnchor.constraint(lessThanOrEqualTo: vehicleArtView.leadingAnchor, constant: -6),
++            statusBlock.centerYAnchor.constraint(equalTo: vehicleArtView.centerYAnchor),
++            statusBlock.topAnchor.constraint(greaterThanOrEqualTo: modelRow.bottomAnchor, constant: 8),
++            statusBlock.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -12),
++            vehicleArtView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
++            vehicleArtView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
++            vehicleArtView.topAnchor.constraint(greaterThanOrEqualTo: modelRow.bottomAnchor, constant: 2),
++            vehicleArtView.heightAnchor.constraint(equalToConstant: 145),
++            statusWidth,
++            artWidth
++        ])
++        return card
++    }
++
++    private func makeQuickConnectCard() -> UIView {
++        let card = GlassCardView(cornerRadius: 28)
++        quickTitleLabel.numberOfLines = 1
++        quickTitleLabel.adjustsFontSizeToFitWidth = true
++        quickTitleLabel.minimumScaleFactor = 0.65
++        quickSubtitleLabel.font = .systemFont(ofSize: 13, weight: .medium)
++        quickSubtitleLabel.textColor = DashboardPalette.secondaryText
++        quickSubtitleLabel.numberOfLines = 0
++
++        receiverPicker.isHidden = true
++        var pickerConfig = UIButton.Configuration.tinted()
++        pickerConfig.title = CWL("选择 iPad 接收端")
++        pickerConfig.image = UIImage(systemName: "ipad.and.iphone")
++        pickerConfig.imagePadding = 6
++        pickerConfig.cornerStyle = .capsule
++        pickerConfig.baseForegroundColor = DashboardPalette.accent
++        pickerConfig.baseBackgroundColor = DashboardPalette.accent
++        receiverPicker.configuration = pickerConfig
++
++        let stack = UIStackView(arrangedSubviews: [
++            quickTitleLabel,
++            quickSubtitleLabel,
++            startButton,
++            receiverPicker,
++            startupHint
++        ])
++        stack.axis = .vertical
++        stack.spacing = 12
++        stack.setCustomSpacing(8, after: quickTitleLabel)
++        stack.setCustomSpacing(18, after: quickSubtitleLabel)
++        stack.setCustomSpacing(16, after: startButton)
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        card.addSubview(stack)
++        NSLayoutConstraint.activate([
++            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
++            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
++            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20)
++        ])
++        return card
++    }
++
++    private func makeVehicleStatusStack() -> UIView {
++        statusDot.translatesAutoresizingMaskIntoConstraints = false
++        statusDot.layer.cornerRadius = 3.5
++        statusDot.backgroundColor = DashboardPalette.statusGreen
++        NSLayoutConstraint.activate([
++            statusDot.widthAnchor.constraint(equalToConstant: 7),
++            statusDot.heightAnchor.constraint(equalToConstant: 7)
++        ])
++        cardStatusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
++        cardStatusLabel.textColor = DashboardPalette.primaryText
++        cardStatusLabel.numberOfLines = 1
++        cardStatusLabel.lineBreakMode = .byTruncatingTail
++        cardStatusLabel.adjustsFontSizeToFitWidth = false
++        cardStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        wifiStatusValueLabel.lineBreakMode = .byTruncatingMiddle
++        instrumentStatusValueLabel.lineBreakMode = .byTruncatingTail
++        playbackStatusValueLabel.lineBreakMode = .byTruncatingTail
++        let topRow = UIStackView(arrangedSubviews: [statusDot, cardStatusLabel])
++        topRow.axis = .horizontal
++        topRow.alignment = .center
++        topRow.spacing = 6
++
++        let rows = UIStackView(arrangedSubviews: [
++            makeStatusRow(CWL("Wi-Fi"), valueLabel: wifiStatusValueLabel),
++            makeStatusRow(CWL("仪表"), valueLabel: instrumentStatusValueLabel),
++            makeStatusRow(CWL("投屏"), valueLabel: playbackStatusValueLabel)
++        ])
++        rows.axis = .vertical
++        rows.spacing = 4
++        let stack = UIStackView(arrangedSubviews: [topRow, rows])
++        stack.axis = .vertical
++        stack.spacing = 7
++        return stack
++    }
++
++    private func makeStatusRow(_ title: String, valueLabel: UILabel) -> UIView {
++        let titleLabel = UILabel()
++        titleLabel.text = title
++        titleLabel.font = .systemFont(ofSize: 11, weight: .medium)
++        titleLabel.textColor = DashboardPalette.secondaryText
++        titleLabel.numberOfLines = 1
++        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
++        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
++        valueLabel.font = .systemFont(ofSize: 11, weight: .semibold)
++        valueLabel.textColor = DashboardPalette.primaryText
++        valueLabel.textAlignment = .right
++        valueLabel.numberOfLines = 1
++        valueLabel.adjustsFontSizeToFitWidth = false
++        valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++        let row = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
++        row.axis = .horizontal
++        row.alignment = .firstBaseline
++        row.spacing = 4
++        titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
++        return row
++    }
++
++    private func makeDisplaySettingsCard() -> UIView {
++        let card = GlassCardView(cornerRadius: 28)
++        let sizeRow = DashboardInfoRow(title: CWL("车机画面"), symbol: "rectangle.expand.vertical")
++        sizeRow.addAction(UIAction { [weak self] _ in
++            self?.openSettingsPage { [weak self] in
++                guard let self else { return UIViewController() }
++                return self.displayPage()
++            }
++        }, for: .touchUpInside)
++        let iconRow = DashboardInfoRow(title: CWL("图标大小"), symbol: "square.grid.2x2.fill")
++        iconRow.addAction(UIAction { [weak self] _ in
++            self?.openSettingsPage { [weak self] in
++                guard let self else { return UIViewController() }
++                return self.displayPage()
++            }
++        }, for: .touchUpInside)
++        let outputRow = DashboardInfoRow(title: CWL("当前输出"), symbol: "point.3.connected.trianglepath.dotted")
++        outputRow.addAction(UIAction { [weak self] _ in
++            self?.openSettingsPage { [weak self] in
++                guard let self else { return UIViewController() }
++                return self.headUnitPage()
++            }
++        }, for: .touchUpInside)
++        let vehicleRow = DashboardInfoRow(title: CWL("首页车辆"), symbol: "car.side.fill")
++        vehicleRow.addAction(UIAction { [weak self] _ in self?.openVehicleDisplaySettings() }, for: .touchUpInside)
++        displaySizeRow = sizeRow
++        displayIconRow = iconRow
++        displayOutputRow = outputRow
++        displayVehicleRow = vehicleRow
++
++        let rows = UIStackView(arrangedSubviews: [sizeRow, iconRow, outputRow, vehicleRow])
++        rows.axis = .vertical
++        rows.spacing = 2
++        rows.translatesAutoresizingMaskIntoConstraints = false
++        let stack = UIStackView(arrangedSubviews: [makeCardEyebrow(CWL("显示设置")), rows])
++        stack.axis = .vertical
++        stack.spacing = 12
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        card.addSubview(stack)
++        NSLayoutConstraint.activate([
++            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
++            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
++            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16)
++        ])
++        return card
++    }
++
++    private func makeWifiHeaderView() -> UIView {
++        let title = UILabel()
++        title.text = CWL("WiFi 设置")
++        title.font = .systemFont(ofSize: 30, weight: .heavy)
++        title.textColor = DashboardPalette.primaryText
++        let subtitle = UILabel()
++        subtitle.text = CWL("加入仪表热点，保持连接稳定")
++        subtitle.font = .systemFont(ofSize: 14, weight: .medium)
++        subtitle.textColor = DashboardPalette.secondaryText
++        subtitle.numberOfLines = 0
++        let stack = UIStackView(arrangedSubviews: [title, subtitle])
++        stack.axis = .vertical
++        stack.spacing = 6
++        return stack
++    }
++
++    private func styleSecondaryButton(_ button: UIButton, title: String, symbol: String) {
++        var config = UIButton.Configuration.tinted()
++        config.title = title
++        config.image = UIImage(systemName: symbol)
++        config.imagePadding = 6
++        config.cornerStyle = .capsule
++        config.titleLineBreakMode = .byTruncatingTail
++        config.baseForegroundColor = DashboardPalette.accent
++        config.baseBackgroundColor = DashboardPalette.accent
++        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
++            var result = incoming
++            result.font = .systemFont(ofSize: 14, weight: .semibold)
++            return result
++        }
++        button.configuration = config
++        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
++    }
++
++    private func makeWifiCurrentCard() -> UIView {
++        let card = GlassCardView(cornerRadius: 28)
++        wifiCurrentSSIDLabel.font = .systemFont(ofSize: 24, weight: .heavy)
++        wifiCurrentSSIDLabel.textColor = DashboardPalette.primaryText
++        wifiCurrentSSIDLabel.numberOfLines = 1
++        wifiCurrentSSIDLabel.adjustsFontSizeToFitWidth = true
++        wifiCurrentSSIDLabel.minimumScaleFactor = 0.7
++        wifiCurrentDetailLabel.font = .systemFont(ofSize: 13, weight: .medium)
++        wifiCurrentDetailLabel.textColor = DashboardPalette.secondaryText
++        wifiCurrentDetailLabel.numberOfLines = 0
++        networkSummary.font = .systemFont(ofSize: 13, weight: .medium)
++        networkSummary.textColor = DashboardPalette.secondaryText
++        networkSummary.numberOfLines = 0
++
++        styleSecondaryButton(wifiReadButton, title: CWL("读取当前 Wi-Fi"), symbol: "antenna.radiowaves.left.and.right")
++        wifiReadButton.addTarget(self, action: #selector(detectNetwork), for: .touchUpInside)
++        styleSecondaryButton(wifiEditButton, title: CWL("编辑网络"), symbol: "pencil")
++        wifiEditButton.addAction(UIAction { [weak self] _ in
++            guard let self else { return }
++            self.presentWifiSheet(self.wifiPage())
++        }, for: .touchUpInside)
++        styleSecondaryButton(wifiAddButton, title: CWL("添加 Wi-Fi"), symbol: "plus")
++        wifiAddButton.addAction(UIAction { [weak self] _ in
++            guard let self else { return }
++            self.presentWifiSheet(self.wifiForm(adding: true))
++        }, for: .touchUpInside)
++        let buttons = UIStackView(arrangedSubviews: [wifiEditButton, wifiAddButton])
++        buttons.axis = .horizontal
++        buttons.spacing = 8
++        buttons.distribution = .fillEqually
++
++        let stack = UIStackView(arrangedSubviews: [
++            makeCardEyebrow(CWL("当前网络")),
++            wifiCurrentSSIDLabel,
++            wifiCurrentDetailLabel,
++            buttons,
++            wifiReadButton
++        ])
++        stack.axis = .vertical
++        stack.spacing = 12
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        card.addSubview(stack)
++        NSLayoutConstraint.activate([
++            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
++            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
++            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20)
++        ])
++        return card
++    }
++
++    private func makeWifiPresetsCard() -> UIView {
++        let card = GlassCardView(cornerRadius: 28)
++        wifiPresetsStack.axis = .vertical
++        wifiPresetsStack.spacing = 4
++        wifiEmptyLabel.text = CWL("还没有 Wi-Fi 预设，添加一个开始使用")
++        wifiEmptyLabel.font = .systemFont(ofSize: 14, weight: .medium)
++        wifiEmptyLabel.textColor = DashboardPalette.tertiaryText
++        wifiEmptyLabel.numberOfLines = 0
++        styleSecondaryButton(wifiManageButton, title: CWL("管理预设"), symbol: "slider.horizontal.3")
++        wifiManageButton.addAction(UIAction { [weak self] _ in
++            guard let self else { return }
++            self.presentWifiSheet(self.presetsPage())
++        }, for: .touchUpInside)
++        let stack = UIStackView(arrangedSubviews: [makeCardEyebrow(CWL("Wi-Fi 预设")), wifiEmptyLabel, wifiPresetsStack, wifiManageButton])
++        stack.axis = .vertical
++        stack.spacing = 10
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        card.addSubview(stack)
++        NSLayoutConstraint.activate([
++            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
++            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
++            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20)
++        ])
++        return card
++    }
++
++    private func makeWifiHelpCard() -> UIView {
++        let card = GlassCardView(cornerRadius: 28)
++        let body = UILabel()
++        body.numberOfLines = 0
++        let paragraph = NSMutableParagraphStyle()
++        paragraph.lineSpacing = 6
++        let helpText = CWL("1. 在仪表上打开「手机互联 / 投屏」页面\n2. iPhone 加入仪表 Wi-Fi（常见 192.168.0.x 或 192.168.49.x）\n3. 回到「显示设置」，点启动 CarPlay")
++        body.attributedText = NSAttributedString(string: helpText, attributes: [
++            .font: UIFont.systemFont(ofSize: 14, weight: .medium),
++            .foregroundColor: DashboardPalette.secondaryText,
++            .paragraphStyle: paragraph
++        ])
++        let stack = UIStackView(arrangedSubviews: [makeCardEyebrow(CWL("连接步骤")), body])
++        stack.axis = .vertical
++        stack.spacing = 12
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        card.addSubview(stack)
++        NSLayoutConstraint.activate([
++            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
++            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
++            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
++            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20)
++        ])
++        return card
++    }
++
++    private func makePresetRow(_ preset: WiFiPreset) -> UIView {
++        let selected = WiFiPresetStore.selected()?.ssid == preset.ssid
++        var details = [CWL("信道 {1}", [String(preset.channel)])]
++        details.append(preset.isOpen ? CWL("开放网络") : CWL("已保存密码"))
++        let row = DashboardPresetRow(title: preset.ssid, subtitle: details.joined(separator: " · "), selected: selected)
++        row.addAction(UIAction { [weak self] _ in
++            guard let self, !self.running, !self.waitingForNetwork else { return }
++            self.applyWiFiPreset(preset)
++            self.refreshWiFiTab()
++            self.refreshHomeUI()
++        }, for: .touchUpInside)
++        return row
++    }
++
++    private func selectTab(_ index: Int) {
++        guard index >= 0, index < 3 else { return }
++        if selectedTabIndex == 2, index != 2 {
++            settingsDismissed()
++        }
++        selectedTabIndex = index
++        dashboardTabBar.selectedIndex = index
++        homeScroll.isHidden = index != 0
++        wifiScroll.isHidden = index != 1
++        settingsContainer.isHidden = index != 2
++        view.endEditing(true)
++        switch index {
++        case 0:
++            refreshHomeUI()
++            if pendingScrollToVideo, displayedVideo, !inlineVideoContainer.isHidden {
++                pendingScrollToVideo = false
++                DispatchQueue.main.async { [weak self] in self?.scrollToVideoPreview(animated: false) }
++            }
++        case 1:
++            refreshWiFiTab()
++        case 2:
++            reloadVisibleSettings()
++        default:
++            break
++        }
++    }
++
++    private func openSettingsPage(_ make: @escaping () -> UIViewController) {
++        selectTab(2)
++        settingsNavigation?.popToRootViewController(animated: false)
++        settingsNavigation?.pushViewController(make(), animated: true)
++    }
++
++    @objc private func openVehicleDisplaySettings() {
++        openSettingsPage { [weak self] in
++            guard let self else { return UIViewController() }
++            return self.homeVehiclePage()
++        }
++    }
++
++    private func presentWifiSheet(_ controller: UIViewController) {
++        let navigation = UINavigationController(rootViewController: controller)
++        navigation.navigationBar.prefersLargeTitles = false
++        controller.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self, weak navigation] _ in
++            navigation?.view.endEditing(true)
++            navigation?.dismiss(animated: true) {
++                self?.settingsDismissed()
++                self?.refreshWiFiTab()
++                self?.refreshHomeUI()
++            }
++        })
++        navigation.modalPresentationStyle = .pageSheet
++        if let sheet = navigation.sheetPresentationController {
++            sheet.detents = [.large()]
++        }
++        present(navigation, animated: true)
++    }
++
++    private func scrollToVideoPreview(animated: Bool) {
++        guard selectedTabIndex == 0, !inlineVideoContainer.isHidden else { return }
++        view.layoutIfNeeded()
++        homeScroll.layoutIfNeeded()
++        let top = inlineVideoContainer.convert(CGPoint.zero, to: homeScroll).y + homeScroll.contentOffset.y
++        let maxOffset = max(0, homeScroll.contentSize.height - homeScroll.bounds.height + homeScroll.contentInset.bottom)
++        let target = min(max(0, top - 12), maxOffset)
++        homeScroll.setContentOffset(CGPoint(x: 0, y: target), animated: animated)
++    }
++
++    private func refreshDashboardAppearance() {
++        refreshHomeUI()
++        refreshWiFiTab()
++    }
++
++    private func scheduleHomeRefresh() {
++        guard isViewLoaded, dashboardReady else { return }
++        dashboardRefreshTimer?.invalidate()
++        let timer = Timer(timeInterval: 0.08, repeats: false) { [weak self] _ in self?.refreshHomeUI() }
++        RunLoop.main.add(timer, forMode: .common)
++        dashboardRefreshTimer = timer
++    }
++
++    private func refreshHomeUI() {
++        guard dashboardReady else { return }
++        refreshHeader()
++        refreshVehicleCard()
++        refreshQuickConnectUI()
++        refreshConnectionStatusCard()
++        refreshDisplaySummary()
++    }
++
++    private func cardStatusText(for text: String?) -> String {
++        let value = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        let lower = value.lowercased()
++        if value.isEmpty { return CWL("准备就绪") }
++        if value == CWL("需要导入 MFi 身份") || value == CWL("尚未导入有效的 MFi 身份")
++            || (lower.contains("mfi") && (value.contains("导入") || lower.contains("import"))) {
++            return CWL("未就绪")
++        }
++        if value == CWL("已停止") { return CWL("已停止") }
++        if value == CWL("准备就绪") || value == CWL("可以开始连接") { return CWL("准备就绪") }
++        if value.contains("正在显示") || lower.contains("displaying") { return CWL("运行中") }
++        if value.contains("失败") || value.contains("异常") || value.contains("不可用")
++            || value.contains("未获得") || value.contains("无法") || value.contains("请先")
++            || value.contains("请输入") || value.contains("请选择")
++            || lower.contains("failed") || lower.contains("error") || lower.contains("unavailable")
++            || lower.contains("unable") || lower.contains("enter ") || lower.contains("select ")
++            || lower.contains("please") || lower.contains("invalid") || lower.contains("required") {
++            return CWL("异常")
++        }
++        if running { return displayedVideo ? CWL("运行中") : CWL("连接中") }
++        if waitingForNetwork { return CWL("连接中") }
++        if value.contains("正在") || lower.contains("starting") || lower.contains("connecting")
++            || lower.contains("waiting") || lower.contains("probing") {
++            return CWL("连接中")
++        }
++        return CWL("准备就绪")
++    }
++
++    private func refreshConnectionStatusCard() {
++        cardStatusLabel.text = cardStatusText(for: statusLabel.text)
++        statusDot.backgroundColor = statusColor(for: statusLabel.text).resolvedColor(with: traitCollection)
++        if let preset = WiFiPresetStore.selected() {
++            wifiStatusValueLabel.text = preset.ssid
++        } else if let local = ReceiverConfiguration.wifiIPv4Address() {
++            wifiStatusValueLabel.text = CWL("未选择预设 · {1}", [local])
++        } else {
++            wifiStatusValueLabel.text = CWL("未选择 Wi-Fi")
++        }
++        if outputMode.usesInstrumentWiFi {
++            if running {
++                instrumentStatusValueLabel.text = displayedVideo ? CWL("已连接") : CWL("连接中…")
++            } else {
++                instrumentStatusValueLabel.text = CWL("未连接")
++            }
++        } else {
++            instrumentStatusValueLabel.text = CWL("不适用")
++        }
++        if running {
++            playbackStatusValueLabel.text = displayedVideo ? CWL("正在投屏") : CWL("等待画面")
++        } else if waitingForNetwork {
++            playbackStatusValueLabel.text = CWL("等待网络…")
++        } else {
++            playbackStatusValueLabel.text = CWL("未启动")
++        }
++    }
++
++    private func refreshHeader() {
++        headerDateLabel.text = Self.headerDateFormatter.string(from: Date())
++        let hour = Calendar.current.component(.hour, from: Date())
++        let greeting: String
++        switch hour {
++        case 5..<11: greeting = CWL("早上好，骑士。")
++        case 11..<13: greeting = CWL("中午好，骑士。")
++        case 13..<18: greeting = CWL("下午好，骑士。")
++        default: greeting = CWL("晚上好，骑士。")
++        }
++        greetingLabel.text = greeting
++    }
++
++    private var defaultVehicleProfile: DashboardVehicleProfile {
++        if outputMode == .browser {
++            return DashboardVehicleProfile(brand: "CarPlay", model: CWL("浏览器"), color: CWL("局域网"), year: "2026")
++        }
++        return DashboardVehicleProfile(brand: CWL("仪表"), model: headUnitOutput.selectedTitle, color: CWL("深海蓝"), year: "2026")
++    }
++
++    private func refreshVehicleCard() {
++        let profile = DashboardVehicleStore.profile(defaults: defaultVehicleProfile)
++        let fallback = defaultVehicleProfile
++        let brand = profile.brand.trimmingCharacters(in: .whitespacesAndNewlines)
++        let model = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
++        vehicleColorLabel.text = profile.color.isEmpty ? CWL("当前车型") : CWL("当前车型 · {1}", [profile.color])
++        vehicleBrandLabel.text = brand.isEmpty ? fallback.brand : brand
++        vehicleModelLabel.text = model.isEmpty ? fallback.model : model
++        vehicleYearLabel.text = profile.year.isEmpty ? "" : "| \(profile.year)"
++        let plan = planDisplay(for: targetScreen)
++        fpsBadgeLabel.text = "\(plan.fps) FPS"
++        vehicleArtView.setImage(DashboardVehicleStore.heroImage)
++    }
++
++    private func refreshQuickConnectUI() {
++        let local = modeControl.selectedSegmentIndex == 1
++        let remote = modeControl.selectedSegmentIndex == 2
++        let headingText = remote ? "iPad" : (local ? "CarPlay" : CWL("浏览器"))
++        quickTitleLabel.attributedText = NSAttributedString(
++            string: headingText,
++            attributes: [
++                .font: UIFont.systemFont(ofSize: 28, weight: .heavy),
++                .foregroundColor: DashboardPalette.primaryText.resolvedColor(with: traitCollection)
++            ]
++        )
++        if remote {
++            quickSubtitleLabel.text = CWL("选择 iPad 接收端 → 启动投送")
++        } else if local {
++            quickSubtitleLabel.text = CWL("连接仪表 Wi-Fi 后启动本机 CarPlay")
++        } else {
++            quickSubtitleLabel.text = CWL("打开局域网接收页 → 车机浏览器访问 → 启动投屏")
++        }
++        let title: String
++        if waitingForNetwork {
++            title = CWL("取消连接")
++        } else if running {
++            title = remote ? CWL("停止 iPad 连接") : CWL("停止 CarPlay")
++        } else if remote {
++            title = CWL("连接 iPad")
++        } else {
++            title = local ? CWL("启动本机 CarPlay") : CWL("启动 CarPlay 接收屏")
++        }
++        startButton.setTitle(title, for: .normal)
++        startButton.setSymbol((running || waitingForNetwork) ? "stop.fill" : "bolt.fill")
++        startButton.isEnabled = identity != nil || running || waitingForNetwork
++        receiverPicker.isHidden = !remote
++        statusDot.backgroundColor = statusColor(for: statusLabel.text).resolvedColor(with: traitCollection)
++    }
++
++    private func statusColor(for text: String?) -> UIColor {
++        let short = cardStatusText(for: text)
++        if short == CWL("异常") || short == CWL("未就绪") { return DashboardPalette.statusOrange }
++        if running || waitingForNetwork || short == CWL("连接中") { return DashboardPalette.accentStrong }
++        return DashboardPalette.statusGreen
++    }
++
++    private func refreshDisplaySummary() {
++        let plan = planDisplay(for: targetScreen)
++        displaySizeRow?.valueLabel.text = "\(plan.width)×\(plan.height) · \(plan.fps) FPS"
++        displayIconRow?.valueLabel.text = iconSizeControl.selectedTitle
++        displayOutputRow?.valueLabel.text = headUnitOutput.selectedTitle
++        let profile = DashboardVehicleStore.profile(defaults: defaultVehicleProfile)
++        displayVehicleRow?.valueLabel.text = "\(profile.brand) \(profile.model)"
++    }
++
++    private func refreshWiFiTab() {
++        guard dashboardReady else { return }
++        let preset = WiFiPresetStore.selected()
++        wifiCurrentSSIDLabel.text = preset?.ssid ?? CWL("未选择预设")
++        if let preset {
++            var details = [CWL("信道 {1}", [String(preset.channel)])]
++            details.append(preset.isOpen ? CWL("开放网络") : CWL("已保存密码"))
++            if let ip = ReceiverConfiguration.wifiIPv4Address() {
++                details.append(CWL("本机 {1}", [ip]))
++            }
++            wifiCurrentDetailLabel.text = details.joined(separator: " · ")
++        } else {
++            wifiCurrentDetailLabel.text = CWL("点击下方按钮添加或选择 Wi-Fi")
++        }
++        wifiReadButton.isHidden = !canDetectWiFiName || running || waitingForNetwork
++        let editable = !running && !waitingForNetwork
++        wifiEditButton.isEnabled = editable
++        wifiAddButton.isEnabled = editable
++        wifiManageButton.isEnabled = editable
++        wifiEditButton.alpha = editable ? 1 : 0.5
++        wifiAddButton.alpha = editable ? 1 : 0.5
++        wifiManageButton.alpha = editable ? 1 : 0.5
++        wifiPresetsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
++        let presets = WiFiPresetStore.presets()
++        wifiEmptyLabel.isHidden = !presets.isEmpty
++        presets.forEach { wifiPresetsStack.addArrangedSubview(makePresetRow($0)) }
++    }
++
++    // MARK: Home vehicle display settings (presentation only)
++
++    fileprivate func homeVehiclePage() -> SettingsPageController {
++        page(CWL("首页车辆")) { [unowned self] in
++            let profile = DashboardVehicleStore.profile(defaults: self.defaultVehicleProfile)
++            var sections: [SettingsSection] = []
++            sections.append(SettingsSection(CWL("车辆图片"), footer: CWL("仅用于首页车辆卡片展示，不影响实际投屏和车机连接。"), [
++                .info(CWL("当前图片"), DashboardVehicleStore.customImage == nil ? CWL("未设置") : CWL("自选图片")),
++                .action(CWL("从相册选择车型图片"), icon: ("photo", .systemBlue)) { [unowned self] in
++                    self.pickVehicleHeroImage()
++                },
++                .action(CWL("使用默认外观"), icon: ("car.side.fill", .systemBlue)) { [unowned self] in
++                    DashboardVehicleStore.saveCustomImage(nil)
++                    self.refreshHomeUI()
++                    self.reloadVisibleSettings()
++                }
++            ]))
++            sections.append(SettingsSection(CWL("展示信息"), footer: CWL("仅用于首页车辆卡片展示，不影响实际投屏和车机连接。"), [
++                self.vehicleProfileRow(CWL("品牌 / 车系"), value: profile.brand, placeholder: CWL("仪表")) { profile, value in profile.brand = value },
++                self.vehicleProfileRow(CWL("车型"), value: profile.model, placeholder: CWL("车型")) { profile, value in profile.model = value },
++                self.vehicleProfileRow(CWL("颜色"), value: profile.color, placeholder: CWL("深海蓝")) { profile, value in profile.color = value },
++                self.vehicleProfileRow(CWL("年份"), value: profile.year, placeholder: "2026") { profile, value in profile.year = value }
++            ]))
++            sections.append(SettingsSection([
++                .action(CWL("恢复默认展示"), icon: ("arrow.counterclockwise", .systemBlue)) { [unowned self] in
++                    DashboardVehicleStore.reset()
++                    DashboardVehicleStore.saveCustomImage(nil)
++                    self.refreshHomeUI()
++                    self.reloadVisibleSettings()
++                }
++            ]))
++            return sections
++        }
++    }
++
++    private func vehicleProfileRow(_ title: String, value: String, placeholder: String,
++                                   apply: @escaping (inout DashboardVehicleProfile, String) -> Void) -> SettingsRow {
++        let field = UITextField()
++        field.text = value
++        field.addAction(UIAction { [weak self, weak field] _ in
++            guard let self, let field else { return }
++            var updated = DashboardVehicleStore.profile(defaults: self.defaultVehicleProfile)
++            apply(&updated, (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
++            DashboardVehicleStore.save(updated)
++            self.refreshHomeUI()
++            self.reloadVisibleSettings()
++        }, for: .editingDidEnd)
++        return .field(title, field, placeholder: placeholder)
++    }
++
++    private func pickVehicleHeroImage() {
++        guard !importingVehicleHeroImage else { return }
++        importingVehicleHeroImage = true
++        var configuration = PHPickerConfiguration()
++        configuration.filter = .images
++        configuration.selectionLimit = 1
++        let picker = PHPickerViewController(configuration: configuration)
++        picker.delegate = self
++        topPresenter.present(picker, animated: true)
++    }
++
++    private var topPresenter: UIViewController {
++        var top: UIViewController = self
++        while let presented = top.presentedViewController { top = presented }
++        return top
++    }
++
+     deinit {
+         ae6MemoryTimer?.invalidate()
+         updateTimer?.invalidate()
+         instrumentAutoStartTimer?.invalidate()
++        dashboardRefreshTimer?.invalidate()
++        dashboardClockTimer?.invalidate()
+         wifiPathMonitor.cancel()
+         networkStartupTask?.cancel()
+     }
+ 
+     /// Presets are listed on their own settings page; refresh it if it is open.
+-    private func refreshWiFiPresetMenu() { reloadVisibleSettings() }
++    private func refreshWiFiPresetMenu() {
++        reloadVisibleSettings()
++        refreshWiFiTab()
++        refreshHomeUI()
++    }
+     private func applyWiFiPreset(_ preset: WiFiPreset) {
+         WiFiPresetStore.select(preset.ssid)
+         ssidField.text = preset.ssid
+@@ -1757,6 +2716,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+     }
+ 
+     private func refreshVideoOutputSummary() {
++        scheduleHomeRefresh()
+         videoOutputSwitch.isEnabled = !running && outputMode == .browser
+         browserMapSwitch.isEnabled = !running
+         videoOutputPortField.isEnabled = !running && outputMode == .browser && videoOutputSwitch.isOn
+@@ -2096,6 +3056,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         } else {
+             networkSummary.text = CWL("让两台设备连接同一个 Wi-Fi。")
+         }
++        scheduleHomeRefresh()
+     }
+     @objc private func detectNetwork() { refreshCurrentNetwork(requestPermission: true) }
+     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+@@ -2565,6 +3526,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+ 
+     private func refreshNetworkAddresses() {
+         refreshBrowserAddressLabels()
++        scheduleHomeRefresh()
+     }
+ 
+     private func waitForLocalNetwork(waitingForVehicle: Bool) {
+@@ -2846,6 +3808,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate
+         startButton.setTitle(remote ? CWL("连接到 iPad") : local ? CWL("启动本机 CarPlay") : CWL("启动 CarPlay 接收屏"), for: .normal)
+         statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : remote ? CWL("请选择接收端") : CWL("准备就绪")
+         refreshCurrentNetwork(requestPermission: false)
++        scheduleHomeRefresh()
+     }
+     private func setEditing(_ value: Bool) {
+         [nameField, ipField, ssidField, passwordField, channelField, videoOutputPortField, secureVideoOutputPortField].forEach { $0.isEnabled = value }
+@@ -3155,6 +4118,7 @@ extension ReceiverViewController {
      /// settings pages; the rest of this controller reads them directly.
      fileprivate func configureSettingsControls() {
          let brands: [(String, [HeadUnitOutput])] = [
@@ -333,7 +2316,71 @@ index 1481ca5..2229544 100644
              (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
              (CWL("台铃"), [.tailing, .tailingSeven]),
              (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3]),
-@@ -5416,10 +5420,14 @@ extension ReceiverViewController {
+@@ -3591,29 +4555,15 @@ extension ReceiverViewController {
+         UserDefaults.standard.set(nameField.text ?? "CarWithin", forKey: "receiverName")
+     }
+ 
+-    /// Shows settings and, when needed, takes the user to the relevant connection settings.
++    /// Shows the embedded settings tab and, when needed, pushes the relevant page.
+     func revealSettings(wifi: Bool = false, output: Bool = false, vehicle: Bool = false) {
+         view.endEditing(true)
+-        if let navigation = settingsNavigation {
+-            if wifi, activeWiFiForm == nil {
+-                navigation.popToRootViewController(animated: false)
+-                navigation.pushViewController(wifiPage(), animated: true)
+-            }
+-            return
+-        }
+-        let root = rootSettingsPage()
+-        let navigation = UINavigationController(rootViewController: root)
+-        navigation.navigationBar.prefersLargeTitles = false
+-        root.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+-            self?.settingsNavigation?.view.endEditing(true)
+-            self?.settingsNavigation?.dismiss(animated: true) { self?.settingsDismissed() }
+-        })
+-        navigation.presentationController?.delegate = self
+-        if wifi { navigation.pushViewController(wifiPage(), animated: false) }
+-        if output { navigation.pushViewController(headUnitPage(), animated: false) }
+-        if vehicle, supportsNinebotVehicle { navigation.pushViewController(ninebotVehiclePage(), animated: false) }
+-        settingsNavigation = navigation
+-        present(navigation, animated: true)
++        selectTab(2)
++        guard let navigation = settingsNavigation else { return }
++        navigation.popToRootViewController(animated: false)
++        if wifi { navigation.pushViewController(wifiPage(), animated: true) }
++        if output { navigation.pushViewController(headUnitPage(), animated: true) }
++        if vehicle, supportsNinebotVehicle { navigation.pushViewController(ninebotVehiclePage(), animated: true) }
+     }
+ 
+     fileprivate func settingsDismissed() {
+@@ -3622,6 +4572,8 @@ extension ReceiverViewController {
+         saveHeadUnitOutput()
+         refreshNetworkSummary(); refreshVideoOutputSummary(); updateVideoAspect()
+         updatePictureInPicturePolicy()
++        refreshHomeUI()
++        refreshWiFiTab()
+     }
+ 
+     private var editingLockedFooter: String? { running ? CWL("CarPlay 运行中，停止后才能修改这些设置。") : nil }
+@@ -3775,7 +4727,7 @@ extension ReceiverViewController {
+                 try Task.checkCancellation()
+                 guard UIApplication.shared.applicationState == .active else { return }
+                 if manual {
+-                    guard self.settingsNavigation?.viewIfLoaded?.window != nil else { return }
++                    guard self.selectedTabIndex == 2, self.settingsNavigation?.viewIfLoaded?.window != nil else { return }
+                     AppUpdatePolicy().succeeded()
+                     self.showVersionDetails(release, automatic: false)
+                 } else {
+@@ -3788,7 +4740,7 @@ extension ReceiverViewController {
+             } catch {
+                 guard !Task.isCancelled else { return }
+                 AppUpdatePolicy().failed()
+-                if manual, self.settingsNavigation?.viewIfLoaded?.window != nil {
++                if manual, self.selectedTabIndex == 2, self.settingsNavigation?.viewIfLoaded?.window != nil {
+                     self.alert(CWL("检查更新失败"), error.localizedDescription)
+                 }
+             }
+@@ -5416,10 +6368,14 @@ extension ReceiverViewController {
      }
  
      private func experimentSections() -> [SettingsSection] {
@@ -350,7 +2397,7 @@ index 1481ca5..2229544 100644
          ])]
          if UIDevice.current.userInterfaceIdiom == .pad {
              sections.append(SettingsSection(CWL("iPad 模式"), footer: CWL("接收其他 iPhone 的 CarPlay，或把这台设备的 CarPlay 投送到另一台 iPad。"), [.view(modeControl)]))
-@@ -5432,6 +5440,13 @@ extension ReceiverViewController {
+@@ -5432,6 +6388,13 @@ extension ReceiverViewController {
          return sections
      }
  
@@ -364,6 +2411,48 @@ index 1481ca5..2229544 100644
      private func diagnosticsSection() -> SettingsSection {
          var system = utsname(); uname(&system)
          let model = withUnsafeBytes(of: &system.machine) {
+@@ -5576,13 +6539,40 @@ extension ReceiverViewController: UIAdaptivePresentationControllerDelegate {
+ extension ReceiverViewController: PHPickerViewControllerDelegate {
+     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+         guard let provider = results.first?.itemProvider else {
++            importingVehicleHeroImage = false
++            importingVehicleIcon = false
+             picker.dismiss(animated: true)
++            reloadVisibleSettings()
+             return
+         }
+         let identifier = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
+             ?? UTType.image.identifier
++        let isHeroImage = importingVehicleHeroImage
+         picker.dismiss(animated: true) { [weak self] in
+-            self?.importVehicleIcon(from: provider, typeIdentifier: identifier)
++            guard let self else { return }
++            if isHeroImage {
++                self.importVehicleHeroImage(from: provider, typeIdentifier: identifier)
++            } else {
++                self.importVehicleIcon(from: provider, typeIdentifier: identifier)
++            }
++        }
++    }
++
++    private func importVehicleHeroImage(from provider: NSItemProvider, typeIdentifier: String) {
++        provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, _ in
++            let image = url.flatMap { UIImage(contentsOfFile: $0.path) }
++            DispatchQueue.main.async {
++                guard let self else { return }
++                self.importingVehicleHeroImage = false
++                guard let image else {
++                    self.alert(CWL("无法读取图片"), CWL("请选择另一张照片再试。"))
++                    self.reloadVisibleSettings()
++                    return
++                }
++                DashboardVehicleStore.saveCustomImage(image)
++                self.refreshHomeUI()
++                self.reloadVisibleSettings()
++            }
+         }
+     }
+ 
 diff --git a/App/SameDeviceProbe.swift b/App/SameDeviceProbe.swift
 index 75eaa05..29c17ca 100644
 --- a/App/SameDeviceProbe.swift
@@ -486,6 +2575,30 @@ index 1a94bcc..c8d6c75 100644
      public static func startSession(address: String, port: UInt16, deviceID: String, wifi: WiFi? = nil) throws -> IAP2Message {
          // sendCarPlayStartSessionManual calls appendU32TLV for parameter 2.
          let portBytes = Data([0, 0, UInt8(truncatingIfNeeded: port >> 8), UInt8(truncatingIfNeeded: port)])
+diff --git a/TDSCarKit.xcodeproj/project.pbxproj b/TDSCarKit.xcodeproj/project.pbxproj
+index def2cc9..acc58ce 100644
+--- a/TDSCarKit.xcodeproj/project.pbxproj
++++ b/TDSCarKit.xcodeproj/project.pbxproj
+@@ -149,6 +149,8 @@ E30B5264FB459950C8F64D8F = { isa = PBXBuildFile; fileRef = 4B70235FFE972F257D61E
+ 317280AA587980E347998259 = { isa = PBXBuildFile; fileRef = 6E16358245C1D6E4C9ECD5FA; };
+ B374C20AACA7AAE5D44C7088 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/SettingsUI.swift"; sourceTree = "<group>"; };
+ A77236DFEF0F54D93D1A8A28 = { isa = PBXBuildFile; fileRef = B374C20AACA7AAE5D44C7088; };
++6637BE17DF784454BDD6C75F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/DashboardUI.swift"; sourceTree = "<group>"; };
++20959E3BBE4F4971BB54EE05 = { isa = PBXBuildFile; fileRef = 6637BE17DF784454BDD6C75F; };
+ ABBA65B5037C443EA066A8BF = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ShouquConnection.swift"; sourceTree = "<group>"; };
+ F69FAE2620A2AB69BF58D59D = { isa = PBXBuildFile; fileRef = ABBA65B5037C443EA066A8BF; };
+ 9A0F10BEFD88498D2C5AA47D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ShouquProtocol.swift"; sourceTree = "<group>"; };
+@@ -389,8 +391,8 @@ D01FEE182D3F077E362BA5FF = { isa = PBXBuildFile; fileRef = 55909A6A1E98202347C97
+ 937A01D863611CD7A85B6FE9 = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = FAD79F600E79F84B420BD567; remoteInfo = ProjectionWidget; };
+ A9181351A1FEE60D4A78323F = { isa = PBXTargetDependency; target = FAD79F600E79F84B420BD567; targetProxy = 937A01D863611CD7A85B6FE9; };
+ FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; name = Products; children = (38A007151ABE87CC01A5B6E9,D1FC3980C62A8D20F6C0FFF0,); sourceTree = "<group>"; };
+-64292B1C2B2E13EAD8788FC8 = { isa = PBXGroup; children = (F8C532AB68AFF926B0A07732,5AE3FD3B152F054D10D2D79D,75A37F601A1BC4418DBF5673,38D49F0CC1029D4F9F7F4714,88EE41E90E802F76407F8E4E,F17EB8379178EF804B1C9770,7363CE38FC2E2B8EC79091DD,EF380427ACDEC6B0D0675D84,0FC063C47C1B6FBDC0FB3C93,35AC37C3A96D5BCA42D4ABC8,4C1AE09B96606444A46AA132,1B7CC79EFBED7594F84DBD37,471318BE4FB1E576905FCEE3,EEA5EA14F4F25876D95A1285,C73ED9EB7064ACDBB2EF3041,10F20CB5269F7E50BBF0AE40,575E3399A1442CCAC5A79931,8C60B0AAF013CD73B180689D,3C241FB52D18614C66A83C76,2A431118C83F3A385F1D18E1,309C233AE8697475B9123BC8,BF3A69A086EFDEE36CFCEF7B,A14BC9A1582FB7301EBA4EEC,020864086579988BC901BB0A,53BD38A08293BBCCBC182639,16E2A38BC8A7D4D0FB884AB6,18BA2B2B0F1312E3F3B8DBA2,7F9605296A9E8F64599C6D61,28AE99664256BB5FA05152BF,D0BCEE26D7B9EF8494002214,310D006E21AF0A5A0E892256,365B14675545777F49E6D95C,43A08A842E89C864862B3AB0,F302364D1E77D9D54EC0F40E,57D600127F8DC0C4A189ACFA,E30D50BBF7886F5970CD182B,407F1ACC8B10A55383C83DBD,006CE173AA11C4647C3777A8,BF9238B57F26421F0EB43E52,DBCCF07385222BF0451F5D41,AD9E2489FC88299405766913,59DB484630DAD05A9DD9EA6F,710754EDDB93961D8CFD06B0,5C4C6396ACA4BF2F7A461A6E,5EACFBA67C89F5CE7A02AA47,8982CA0173BC2F588EB49872,1AFB73A7060D2C461C2D576E,76F0F63800CD36DF81031A9C,C089B0803DC520FEE0CF4268,7C81FB8DD341A898AB74E919,9964F6127E8CCD4F4737BF55,A747175283970EB7B76D6D22,EB0FA6D30B72FDE676A40881,F2BB160E136AC572CF8DB69A,C5D2105AF31552EE5133BC3D,07F56AF5C64640432F486F25,3BD1454AEC0C62BC619F529A,364FE2A30DCCDEAF6DAE1687,20D1B2651E00E520C5660692,6AF3F2E542AC14DF20A41F8A,C53F2C997F39A9F76F0FDF26,48E1C9F471B51889D986E066,E9D368B6A679BA4668F1A3B6,D6983BA5CA7041AE8981B978,DEC19CAD520E08B9025FBBEF,446985517F2000438E8369C2,8A6CDF4C2209C45D2B9ABED0,D82241C28583A4603932C5D9,3B8A259E5115414794B60110,43E373FACA7D137BB0E474DF,060F57C531851BF81A6A2D68,354FC70B8CB0A837B12B807B,4B70235FFE972F257D61E968,6E16358245C1D6E4C9ECD5FA,B374C20AACA7AAE5D44C7088,ABBA65B5037C443EA066A8BF,9A0F10BEFD88498D2C5AA47D,448273F1404163A99FD345D3,DDB5FDB8F612C6BD718868E2,540D88237CAB16CDD3903843,7BAEDF1212F9D1065D1112FF,B5981FAF46062A6323066CC1,D81C00A6973F944302FCC28C,F1F1006A6933CF59351244FE,B04FAD42C897506E681468AD,C7B31E891FEC1C2725ED015B,15C6BB68729B79CB1589593B,E1742C549D25653794782E49,AF4E75D0DF5D29DA39F7DA99,D69FD1F200ECE2D7FA951B51,0DB07374C0552052BA7F7854,8D464BD62D730B97B6762067,5224C86BD8E16022D2A3D1FE,ACC80758578A02AD860CB092,68B4F6085F6F6B8A83B6C48B,24D25E3C50CC9A0575E5FF1D,1E01738CFB87BC0126A2372B,83325D1BB00AFF80B480E04F,524FD5835DE1E773246C7CEA,F1DFF5C89446FB55ABE66E51,A128EE7B1D5AC4CEE859F163,17B3EB806DBE30F1C4F760CB,37B8B7F26FB5067B3B3ACD95,C9F89B7E1AD4F9FE63CB7E8F,09F048A709DA9CFA3D1320E5,B9C8B2C6E289B5F2B798A6A7,F230DB663E0D3F31C76C36A6,ED168F9C2FC66F4BD2ED9CB5,DD59F7CEAA11A9F216DD527A,A4689365BB4AD4293C361613,D3F8C56D7B6DEA9C9CA53610,29C0B88DFD31A3CB69BAF601,1C1816364EE73AD87BF627E7,ACC1561DF69FBE51F3219461,35A0CC3E8F23C3EB816A0AB0,2DEC945B188F585D6BE0F4D2,5B44E63C988BDC4F5B5026B9,8D5DFF775EA46C6E23AA28B5,0F5C1FCAA17FA67FE2BE494F,7BD7CA142F04E41077ED1B0C,FD01B522CF927B62CC738785,18C6E806A6C11F650900F11C,19642C7F07AF7B07E88B9323,42F88476143CBFB20B9DD4DF,5D07B3D0A4D991604F15F108,623E748ACDB32B46F1EF2D64,BD74B9ADA42AB5190BABF2E0,064D1D18BF37A576BECF3C4B,E7E0634DF08F36C3C9857CF9,D38007F985A54205BD540AAD,1939436FECE25437CD60CE70,00A0C20040DCA5532095169E,CAD66983B64BEC8DADD8923B,7CF469AB54702446B6BF13AC,51E68E2CF1E438F7A69C1F7F,80F0CD187C5DB6C728E0F7AE,1F6016C51C4785796B4E10AE,CE88A7095BF805A25364474C,C45AC415A1D962848010FAC1,98FF31CE96596741B0A7A233,5C19D1AF920BB7BB9DDAB5C5,22621929CC1224A7E38CB420,3C7DF7D7BDBE0E190CA358F3,4C15547F7887F6D8488371E6,4B40B47C25CC3D6FEBC90E8D,628D8A061D4436A93C79A6B2,6FDD82CF05C6EB37A51B866C,C8B768A00E2B6A84702F2D49,EAF705621FFD3715639DD39D,A463F1790232D91FE430CB66,94C09502D8BCE582091447F6,0C62FC291D945B322D112CB8,AF752662F5CAF2EA82D4BA88,75E81123FE07B05287A2894B,B1A0375891B9144FB9714900,223EEAD835A8EB0DEE6C9168,EF58C9479E75E06BDA321A90,664C31BA46CF1D5E3B64D435,51E6C9F1887BA490821729AC,0D9E496F6FDD084D2475F032,6142600AECCA0915480B6338,9C22523C685FF3D5D1E5DEBD,A757D2EA9A7DF7472DF8C55E,77EA498A0CBD1F760370C8D4,A47EA3482803B5D87BFD2E97,001061EDE9D1B1FF88C6E546,E6F318F2887324E3221684BE,A2AC7DC45475145DBFE5D529,D29CE20CF3401A92EB17FE18,826A5AE3BFE61047AD29D186,BC37FA0EF48A970C0777A23F,39D3BE9150540F5D61B41B57,A33FB53A017233DD47C5812B,3685E330EC5277A9DD5661C6,5A1F811B0DC9A96F978455CA,46E4BADCEF8F26094DC69573,B7D11415117DB22F1FD0E7C7,13A9B1D07347DFB43BF7AF76,E50F0AABE5161B90A1D45AD0,417360ACCEA4223C331717C8,20713B3F12BAE41349E87E21,D273BA948CEFC704CA4DB862,D66C7A0A13E285F4C84C1702,7F62C7EEED3589BE160259CF,ACB31989DEFDA7AD460566C2,99138BA80FE1CAD8AF247B19,DBD8F5BFBF4F8E9725C385C2,55909A6A1E98202347C97F73,2DDD2D3B41FCF6938437F557,FBDC4F23F93125BBEEAE800C,); sourceTree = "<group>"; };
+-BCE16DD0260827ECF338C787 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (958FF5BA17BA9021F5076BFC,265C2C116740E45DFC9D9495,EC5EA7011BEF58B18D6A1BA1,82A602F72884956279B3793B,75A29E53D8539252B3301E6E,5622E6B0FD20B264F6535DB5,55285D4FEF6F81A4317B6BCF,9AA8500AA5EED0F288E24FE1,2AE030B914AB3EEFD7FB90F9,BF8116F0ECCF3A7B5A7C0913,8ED8630B5F751E9E253B8A33,4BAFB765520A7471B8BEB550,4BAE9BD8B0499B80AB53221C,E930864F8105F55C8A988836,65631E3A1D532315BF74BA9C,D1C0F3DD0BE894216FC7E7D7,2E2D3509DE30136BB95409EE,65EE858BFD0D425464E00224,D2676E130914CC24D8F8495F,7A12C5073BE43DBF1CE86212,F18EC0E491B6E27F5FB2FFCA,4EC2B9A0957C0C7BA4C4D577,6BB9C3DC6569F7413ED60B27,E01EB6CB915B5F55F78F8DB6,D3B8F6FD49FB4AC811675FEB,DAC57CAB226C43889CCD6542,C28F3BF3E86C225EF1674892,522867B08B71605E8B22365C,DB6F6BDAE700D674C935F5AE,249D282FF3D3857CFD4E5831,88819006C6AE755ACE0765C8,FD04C6B75D83204140C4DEEA,F246E88AD9A41DA75C9F5603,6E7EE7FB98644E17B9B835D1,77AD1547F7D14E8D2D16E895,6BE4625BC22399F400DD002A,C1EFD02EC52400D0F9D0F2B9,3DBFE793B5100C2405F6923E,C35F753156421FAE22B55915,3A2DD857D1CCC8A23FE24251,0EC86F455714F97754ED72C4,A3BC836AF3CEF11BA90F2319,F90C39E2DA435FDF145B07B2,C7A174E819B459F0D654F47A,B0F7F29CABA964486116F990,A33DCF06B0314050AC3C460A,E49AB1A0ED048567272F13FA,C2ADF284FA9D0952838462A3,BBACEEDD3FAC2D125FB455A3,2C723BCDFA68DAEA2601F5AA,BDE18E8B8C1BF326BB185671,D94B32D7DE2A5019DAD562DB,F610801BF987C04B2012B8C9,F23DE4DB12695CE16D459521,131430C6B0DCC43DDBA29FCD,B21423E8894281A9047B53A4,CA610B987E15A19399379396,BE27C1336410F70E90F0F8CE,64576F6B578385AC20CCF3BF,394A6E7658BC366D0F1CA38A,38811CA28378E6A4820813DC,787B68294EBA398040FCE3F1,73708DB94B38AB7D108A63DC,CD4250E1A7179BD83AB266F0,D744F7E2D389F2EDD11BB55F,55A7E0B7940EAEF2E0237322,9A097874780AA7E68815E02D,079634291B71E30321F84CCA,D92B5F9C85296A150E0844E1,1A105685347FC75EEF80FFAE,43112985E0A8F7FAAB956A9E,E30B5264FB459950C8F64D8F,317280AA587980E347998259,A77236DFEF0F54D93D1A8A28,F69FAE2620A2AB69BF58D59D,620DCDDB3466AE26B48AB796,873B4C557F0381B65A32D82E,2F46714EC3434CDA72C65CEF,949E085901C32E97E1FD8C36,F981D54C81AFEB10623F8DF2,878C53DFB771A8B34DE36F21,9DC61C66646BBB14BE84E746,2A62092D5FAB7508B5E75585,20981E104E400F63191A9A75,5FDCD9371D3BE4233F4BCBEA,88C07C68A7CFD386DB471AF9,BF8C88925F55D6937482C442,30F7745BF5098E070909D287,7E96AD8A0902263D7707A076,B20A67F92DC2085EAF74C6EC,AC2CFFA14E8CBCC8860E186D,CFFF499B0043ACDE1259D620,6A82F2E753F8B86493494074,2E904020E8E77A43CFEEA89D,354330CE6A98B2498BB64931,7D5C38AAD75E95261497533A,93BC0FF284CF430B7271C283,A159C5AA85A023F1605FAF1E,9140DE44B47D11023645E54B,A2191A91912A864C38C9C072,8653C67B0BF58B87B4646354,F4BDA7C2F1E7D2C73B383739,3E993C6802C1E33EC03EFBC5,730B870D238ACB7DE86259A1,DC252697E3998D64E371B3A9,A6127BC903C45E3E7E63D719,CCD50B59430F3ED40C0C53B1,48D03194E4C0021D8C102B6C,8425FAC398B1222CB88A9042,A9DDBA2899C281474474D15B,DE9CAF6EAE8A9EEE38B602D4,5731981ECDAF108184A64D8B,789B8206C755811BD1748770,B82B6A511CB6BF69986E8CD7,8966B13A60366EE2C1E71807,4FC96E6A3FE1F6C1864D8385,7036F64842CC09961F46F758,479C9B20E12A51FB78B1E04E,709E27FA13B044C4B9B1BC65,8B08C56FB6991764C6574839,91D70C6A0CBCCD71F54D3D1E,E050E568671940D795497CB7,C7BDFD07D58F971294CBEDB9,3990EE49B5F26A136F51FF7D,CA489F012425FC11B66E8129,E2F31B51350741E76CBC4DA2,384F3C020C86C71C0269A52B,F7EA28E10FA5E3F8AE73DF73,31B259D1A22A4CF9876F6342,C70EBB13A3C39F5BBDE1DE67,FE01084CEB497994015749A8,310CFE6B88A722787ACE1B04,C5CE66648AB6FEA53FE840E5,89F31E4B8DEBE519FDAB7F8E,EDC6BD7E515D6B2527A50752,3E458D48F80DE06C2AB85CEC,66A95F3B5FC23F92E51835C8,AF83C12E670EB2652F3304DB,970E396ECBF0930F4759910B,AE59D2900DA2CF5DD6213423,1DFBB42814BEF5C2E09CA0E0,C0AF378DC6FD2A0BFCD12158,391CDD8430BE8B39EC436A3D,1FA15643DDFDBF502F4427D4,7122E8DC9AADD5D6872C8F9D,DA7766BE1286DCDB1EF22675,7336D7B16D57F0FF98604238,1487E133716D8F9F747CC825,1ABCA4796D5819B1F07F73A7,928C639A0266F05A55F99737,DB9C648BCA90C578F3191478,4AD9E5E0E2567117436435D1,64FA68787E3FF96C50ADFECA,D2727AB0337EE94879B53188,1295C99B088FC4C77ECE56E0,151D8C6D40F3D169A422259D,347D0B4563E800C4844F2942,D30F0EE9C566C24C098AB772,126D439CD3046DC754086477,C11216AB77BE4AAC26F428B4,2AD4CB8F61CAF801CA8F8E0A,A18B9DFB86043150E2D85A29,4CE616E30E7A07ADE97D630E,6C481DFFDB041100E5D7964C,EC702A5026C375B5C001D904,08372A6889FA534DBA21968A,479AAD320AD81938B54B772C,8799F5BE9E3195879D0DFBF6,25C6A5EDB9C7A8CB59B0E58B,7E55F26578D4D1E0C0C2E163,C11EAA42F81C18B8A871166C,2E38E5A49506A08D7EFECE18,); runOnlyForDeploymentPostprocessing = 0; };
++64292B1C2B2E13EAD8788FC8 = { isa = PBXGroup; children = (F8C532AB68AFF926B0A07732,5AE3FD3B152F054D10D2D79D,75A37F601A1BC4418DBF5673,38D49F0CC1029D4F9F7F4714,88EE41E90E802F76407F8E4E,F17EB8379178EF804B1C9770,7363CE38FC2E2B8EC79091DD,EF380427ACDEC6B0D0675D84,0FC063C47C1B6FBDC0FB3C93,35AC37C3A96D5BCA42D4ABC8,4C1AE09B96606444A46AA132,1B7CC79EFBED7594F84DBD37,471318BE4FB1E576905FCEE3,EEA5EA14F4F25876D95A1285,C73ED9EB7064ACDBB2EF3041,10F20CB5269F7E50BBF0AE40,575E3399A1442CCAC5A79931,8C60B0AAF013CD73B180689D,3C241FB52D18614C66A83C76,2A431118C83F3A385F1D18E1,309C233AE8697475B9123BC8,BF3A69A086EFDEE36CFCEF7B,A14BC9A1582FB7301EBA4EEC,020864086579988BC901BB0A,53BD38A08293BBCCBC182639,16E2A38BC8A7D4D0FB884AB6,18BA2B2B0F1312E3F3B8DBA2,7F9605296A9E8F64599C6D61,28AE99664256BB5FA05152BF,D0BCEE26D7B9EF8494002214,310D006E21AF0A5A0E892256,365B14675545777F49E6D95C,43A08A842E89C864862B3AB0,F302364D1E77D9D54EC0F40E,57D600127F8DC0C4A189ACFA,E30D50BBF7886F5970CD182B,407F1ACC8B10A55383C83DBD,006CE173AA11C4647C3777A8,BF9238B57F26421F0EB43E52,DBCCF07385222BF0451F5D41,AD9E2489FC88299405766913,59DB484630DAD05A9DD9EA6F,710754EDDB93961D8CFD06B0,5C4C6396ACA4BF2F7A461A6E,5EACFBA67C89F5CE7A02AA47,8982CA0173BC2F588EB49872,1AFB73A7060D2C461C2D576E,76F0F63800CD36DF81031A9C,C089B0803DC520FEE0CF4268,7C81FB8DD341A898AB74E919,9964F6127E8CCD4F4737BF55,A747175283970EB7B76D6D22,EB0FA6D30B72FDE676A40881,F2BB160E136AC572CF8DB69A,C5D2105AF31552EE5133BC3D,07F56AF5C64640432F486F25,3BD1454AEC0C62BC619F529A,364FE2A30DCCDEAF6DAE1687,20D1B2651E00E520C5660692,6AF3F2E542AC14DF20A41F8A,C53F2C997F39A9F76F0FDF26,48E1C9F471B51889D986E066,E9D368B6A679BA4668F1A3B6,D6983BA5CA7041AE8981B978,DEC19CAD520E08B9025FBBEF,446985517F2000438E8369C2,8A6CDF4C2209C45D2B9ABED0,D82241C28583A4603932C5D9,3B8A259E5115414794B60110,43E373FACA7D137BB0E474DF,060F57C531851BF81A6A2D68,354FC70B8CB0A837B12B807B,4B70235FFE972F257D61E968,6E16358245C1D6E4C9ECD5FA,B374C20AACA7AAE5D44C7088,ABBA65B5037C443EA066A8BF,9A0F10BEFD88498D2C5AA47D,448273F1404163A99FD345D3,DDB5FDB8F612C6BD718868E2,540D88237CAB16CDD3903843,7BAEDF1212F9D1065D1112FF,B5981FAF46062A6323066CC1,D81C00A6973F944302FCC28C,F1F1006A6933CF59351244FE,B04FAD42C897506E681468AD,C7B31E891FEC1C2725ED015B,15C6BB68729B79CB1589593B,E1742C549D25653794782E49,AF4E75D0DF5D29DA39F7DA99,D69FD1F200ECE2D7FA951B51,0DB07374C0552052BA7F7854,8D464BD62D730B97B6762067,5224C86BD8E16022D2A3D1FE,ACC80758578A02AD860CB092,68B4F6085F6F6B8A83B6C48B,24D25E3C50CC9A0575E5FF1D,1E01738CFB87BC0126A2372B,83325D1BB00AFF80B480E04F,524FD5835DE1E773246C7CEA,F1DFF5C89446FB55ABE66E51,A128EE7B1D5AC4CEE859F163,17B3EB806DBE30F1C4F760CB,37B8B7F26FB5067B3B3ACD95,C9F89B7E1AD4F9FE63CB7E8F,09F048A709DA9CFA3D1320E5,B9C8B2C6E289B5F2B798A6A7,F230DB663E0D3F31C76C36A6,ED168F9C2FC66F4BD2ED9CB5,DD59F7CEAA11A9F216DD527A,A4689365BB4AD4293C361613,D3F8C56D7B6DEA9C9CA53610,29C0B88DFD31A3CB69BAF601,1C1816364EE73AD87BF627E7,ACC1561DF69FBE51F3219461,35A0CC3E8F23C3EB816A0AB0,2DEC945B188F585D6BE0F4D2,5B44E63C988BDC4F5B5026B9,8D5DFF775EA46C6E23AA28B5,0F5C1FCAA17FA67FE2BE494F,7BD7CA142F04E41077ED1B0C,FD01B522CF927B62CC738785,18C6E806A6C11F650900F11C,19642C7F07AF7B07E88B9323,42F88476143CBFB20B9DD4DF,5D07B3D0A4D991604F15F108,623E748ACDB32B46F1EF2D64,BD74B9ADA42AB5190BABF2E0,064D1D18BF37A576BECF3C4B,E7E0634DF08F36C3C9857CF9,D38007F985A54205BD540AAD,1939436FECE25437CD60CE70,00A0C20040DCA5532095169E,CAD66983B64BEC8DADD8923B,7CF469AB54702446B6BF13AC,51E68E2CF1E438F7A69C1F7F,80F0CD187C5DB6C728E0F7AE,1F6016C51C4785796B4E10AE,CE88A7095BF805A25364474C,C45AC415A1D962848010FAC1,98FF31CE96596741B0A7A233,5C19D1AF920BB7BB9DDAB5C5,22621929CC1224A7E38CB420,3C7DF7D7BDBE0E190CA358F3,4C15547F7887F6D8488371E6,4B40B47C25CC3D6FEBC90E8D,628D8A061D4436A93C79A6B2,6FDD82CF05C6EB37A51B866C,C8B768A00E2B6A84702F2D49,EAF705621FFD3715639DD39D,A463F1790232D91FE430CB66,94C09502D8BCE582091447F6,0C62FC291D945B322D112CB8,AF752662F5CAF2EA82D4BA88,75E81123FE07B05287A2894B,B1A0375891B9144FB9714900,223EEAD835A8EB0DEE6C9168,EF58C9479E75E06BDA321A90,664C31BA46CF1D5E3B64D435,51E6C9F1887BA490821729AC,0D9E496F6FDD084D2475F032,6142600AECCA0915480B6338,9C22523C685FF3D5D1E5DEBD,A757D2EA9A7DF7472DF8C55E,77EA498A0CBD1F760370C8D4,A47EA3482803B5D87BFD2E97,001061EDE9D1B1FF88C6E546,E6F318F2887324E3221684BE,A2AC7DC45475145DBFE5D529,D29CE20CF3401A92EB17FE18,826A5AE3BFE61047AD29D186,BC37FA0EF48A970C0777A23F,39D3BE9150540F5D61B41B57,A33FB53A017233DD47C5812B,3685E330EC5277A9DD5661C6,5A1F811B0DC9A96F978455CA,46E4BADCEF8F26094DC69573,B7D11415117DB22F1FD0E7C7,13A9B1D07347DFB43BF7AF76,E50F0AABE5161B90A1D45AD0,417360ACCEA4223C331717C8,20713B3F12BAE41349E87E21,D273BA948CEFC704CA4DB862,D66C7A0A13E285F4C84C1702,7F62C7EEED3589BE160259CF,ACB31989DEFDA7AD460566C2,99138BA80FE1CAD8AF247B19,DBD8F5BFBF4F8E9725C385C2,55909A6A1E98202347C97F73,2DDD2D3B41FCF6938437F557,FBDC4F23F93125BBEEAE800C,,6637BE17DF784454BDD6C75F); sourceTree = "<group>"; };
++BCE16DD0260827ECF338C787 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (958FF5BA17BA9021F5076BFC,265C2C116740E45DFC9D9495,EC5EA7011BEF58B18D6A1BA1,82A602F72884956279B3793B,75A29E53D8539252B3301E6E,5622E6B0FD20B264F6535DB5,55285D4FEF6F81A4317B6BCF,9AA8500AA5EED0F288E24FE1,2AE030B914AB3EEFD7FB90F9,BF8116F0ECCF3A7B5A7C0913,8ED8630B5F751E9E253B8A33,4BAFB765520A7471B8BEB550,4BAE9BD8B0499B80AB53221C,E930864F8105F55C8A988836,65631E3A1D532315BF74BA9C,D1C0F3DD0BE894216FC7E7D7,2E2D3509DE30136BB95409EE,65EE858BFD0D425464E00224,D2676E130914CC24D8F8495F,7A12C5073BE43DBF1CE86212,F18EC0E491B6E27F5FB2FFCA,4EC2B9A0957C0C7BA4C4D577,6BB9C3DC6569F7413ED60B27,E01EB6CB915B5F55F78F8DB6,D3B8F6FD49FB4AC811675FEB,DAC57CAB226C43889CCD6542,C28F3BF3E86C225EF1674892,522867B08B71605E8B22365C,DB6F6BDAE700D674C935F5AE,249D282FF3D3857CFD4E5831,88819006C6AE755ACE0765C8,FD04C6B75D83204140C4DEEA,F246E88AD9A41DA75C9F5603,6E7EE7FB98644E17B9B835D1,77AD1547F7D14E8D2D16E895,6BE4625BC22399F400DD002A,C1EFD02EC52400D0F9D0F2B9,3DBFE793B5100C2405F6923E,C35F753156421FAE22B55915,3A2DD857D1CCC8A23FE24251,0EC86F455714F97754ED72C4,A3BC836AF3CEF11BA90F2319,F90C39E2DA435FDF145B07B2,C7A174E819B459F0D654F47A,B0F7F29CABA964486116F990,A33DCF06B0314050AC3C460A,E49AB1A0ED048567272F13FA,C2ADF284FA9D0952838462A3,BBACEEDD3FAC2D125FB455A3,2C723BCDFA68DAEA2601F5AA,BDE18E8B8C1BF326BB185671,D94B32D7DE2A5019DAD562DB,F610801BF987C04B2012B8C9,F23DE4DB12695CE16D459521,131430C6B0DCC43DDBA29FCD,B21423E8894281A9047B53A4,CA610B987E15A19399379396,BE27C1336410F70E90F0F8CE,64576F6B578385AC20CCF3BF,394A6E7658BC366D0F1CA38A,38811CA28378E6A4820813DC,787B68294EBA398040FCE3F1,73708DB94B38AB7D108A63DC,CD4250E1A7179BD83AB266F0,D744F7E2D389F2EDD11BB55F,55A7E0B7940EAEF2E0237322,9A097874780AA7E68815E02D,079634291B71E30321F84CCA,D92B5F9C85296A150E0844E1,1A105685347FC75EEF80FFAE,43112985E0A8F7FAAB956A9E,E30B5264FB459950C8F64D8F,317280AA587980E347998259,A77236DFEF0F54D93D1A8A28,F69FAE2620A2AB69BF58D59D,620DCDDB3466AE26B48AB796,873B4C557F0381B65A32D82E,2F46714EC3434CDA72C65CEF,949E085901C32E97E1FD8C36,F981D54C81AFEB10623F8DF2,878C53DFB771A8B34DE36F21,9DC61C66646BBB14BE84E746,2A62092D5FAB7508B5E75585,20981E104E400F63191A9A75,5FDCD9371D3BE4233F4BCBEA,88C07C68A7CFD386DB471AF9,BF8C88925F55D6937482C442,30F7745BF5098E070909D287,7E96AD8A0902263D7707A076,B20A67F92DC2085EAF74C6EC,AC2CFFA14E8CBCC8860E186D,CFFF499B0043ACDE1259D620,6A82F2E753F8B86493494074,2E904020E8E77A43CFEEA89D,354330CE6A98B2498BB64931,7D5C38AAD75E95261497533A,93BC0FF284CF430B7271C283,A159C5AA85A023F1605FAF1E,9140DE44B47D11023645E54B,A2191A91912A864C38C9C072,8653C67B0BF58B87B4646354,F4BDA7C2F1E7D2C73B383739,3E993C6802C1E33EC03EFBC5,730B870D238ACB7DE86259A1,DC252697E3998D64E371B3A9,A6127BC903C45E3E7E63D719,CCD50B59430F3ED40C0C53B1,48D03194E4C0021D8C102B6C,8425FAC398B1222CB88A9042,A9DDBA2899C281474474D15B,DE9CAF6EAE8A9EEE38B602D4,5731981ECDAF108184A64D8B,789B8206C755811BD1748770,B82B6A511CB6BF69986E8CD7,8966B13A60366EE2C1E71807,4FC96E6A3FE1F6C1864D8385,7036F64842CC09961F46F758,479C9B20E12A51FB78B1E04E,709E27FA13B044C4B9B1BC65,8B08C56FB6991764C6574839,91D70C6A0CBCCD71F54D3D1E,E050E568671940D795497CB7,C7BDFD07D58F971294CBEDB9,3990EE49B5F26A136F51FF7D,CA489F012425FC11B66E8129,E2F31B51350741E76CBC4DA2,384F3C020C86C71C0269A52B,F7EA28E10FA5E3F8AE73DF73,31B259D1A22A4CF9876F6342,C70EBB13A3C39F5BBDE1DE67,FE01084CEB497994015749A8,310CFE6B88A722787ACE1B04,C5CE66648AB6FEA53FE840E5,89F31E4B8DEBE519FDAB7F8E,EDC6BD7E515D6B2527A50752,3E458D48F80DE06C2AB85CEC,66A95F3B5FC23F92E51835C8,AF83C12E670EB2652F3304DB,970E396ECBF0930F4759910B,AE59D2900DA2CF5DD6213423,1DFBB42814BEF5C2E09CA0E0,C0AF378DC6FD2A0BFCD12158,391CDD8430BE8B39EC436A3D,1FA15643DDFDBF502F4427D4,7122E8DC9AADD5D6872C8F9D,DA7766BE1286DCDB1EF22675,7336D7B16D57F0FF98604238,1487E133716D8F9F747CC825,1ABCA4796D5819B1F07F73A7,928C639A0266F05A55F99737,DB9C648BCA90C578F3191478,4AD9E5E0E2567117436435D1,64FA68787E3FF96C50ADFECA,D2727AB0337EE94879B53188,1295C99B088FC4C77ECE56E0,151D8C6D40F3D169A422259D,347D0B4563E800C4844F2942,D30F0EE9C566C24C098AB772,126D439CD3046DC754086477,C11216AB77BE4AAC26F428B4,2AD4CB8F61CAF801CA8F8E0A,A18B9DFB86043150E2D85A29,4CE616E30E7A07ADE97D630E,6C481DFFDB041100E5D7964C,EC702A5026C375B5C001D904,08372A6889FA534DBA21968A,479AAD320AD81938B54B772C,8799F5BE9E3195879D0DFBF6,25C6A5EDB9C7A8CB59B0E58B,7E55F26578D4D1E0C0C2E163,C11EAA42F81C18B8A871166C,2E38E5A49506A08D7EFECE18,,20959E3BBE4F4971BB54EE05); runOnlyForDeploymentPostprocessing = 0; };
+ 0189424A5A60FED329FA868E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (716E9590E60B3AFA6E62BF18,89029290C8728D04A4CEE9C2,A39309C4376B4D66A5739C05,BFDC2FDA4BF764B4BFA78C09,CF4760C211203FF788F9CDBE,D19948CBF71A0A0E915BCE96,938807265B14843B0403495C,888D6F672462898E1F5643A1,16FA076CDBEDC6E5B3293D6C,14C866B464ACD82FA31161E5,BB1F0347B427CFBDC9729FF5,C08D83D56B3946822B60E6E0,ACAEDEA16659277FB27C1A4A,2C205A7868D17655A7F700CA,); runOnlyForDeploymentPostprocessing = 0; };
+ 0E6FAB9AA189FD55595B10C2 = { isa = XCLocalSwiftPackageReference; relativePath = Vendor/OpenCfMotoKit; };
+ 18D9A94CBA7D2290443AC29A = { isa = XCSwiftPackageProductDependency; package = 0E6FAB9AA189FD55595B10C2; productName = OpenCfMotoCore; };
 diff --git a/Tests/TDSCarKitCoreTests/AccessoryMessagesTests.swift b/Tests/TDSCarKitCoreTests/AccessoryMessagesTests.swift
 index 9c9cf6e..da93db8 100644
 --- a/Tests/TDSCarKitCoreTests/AccessoryMessagesTests.swift
