@@ -4,6 +4,10 @@ name: Build CarWithin HUSKY iOS IPA (unsigned)
 # 公共仓库免费；私有仓库会消耗 Actions 分钟数。
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'carwithin-husky.patch'
+      - '.github/workflows/build-ios.yml'
 
 permissions:
   contents: read
@@ -19,7 +23,9 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
+    # macos-26 只有 Xcode 26.6：-O 下上游 NinebotVehicleKeyStore.swift 会 type-check 超时。
+    # 改用 macos-15（Xcode 16.x）验证；如果仍失败再回退到 Codemagic。
+    runs-on: macos-15
     timeout-minutes: 60
 
     steps:
